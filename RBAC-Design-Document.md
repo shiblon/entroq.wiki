@@ -43,7 +43,7 @@ An OPA query will consist of enough information that a user can be allowed or di
 
 In all of these cases, the endpoint is the verb (list tasks, modify tasks, claim from queues, get stats, etc.) and the queue queries represent the objects of those endpoints. Access will in all cases be mediated at the queue level, not the task level: if a user has access to do something to a queue, that user has access to do it to all tasks within that queue.
 
-The Modify endpoint is special, in that it can be used by administrators to, for example, delete tasks that are currently claimed by another client. These tasks are typically accomplished by spoofing the claimant ID for those tasks, so the presence of a claimant ID override in a modify endpoint will also be sent to the OPA service, allowing policies to be crafted that allow dangerous things to be done by a subset of users that can normally access the relevant queues.
+The Modify endpoint is special, in that it can be used by administrators to, for example, delete tasks that are currently claimed by another client. These procedures are typically accomplished by spoofing the claimant ID for those tasks, so the presence of a claimant ID override in a modify endpoint will also be sent to the OPA service, allowing policies to be crafted that allow dangerous things to be done by a subset of users that can normally access the relevant queues.
 
 The response to an OPA request should contain enough information that software can react sanely without parsing error messages. For example, if a Modify procedure fails because a dependent queue cannot be read, that should be listed in a structured way in the error output.
 

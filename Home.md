@@ -1,3 +1,3 @@
 EntroQ documents here.
 
-- [RBAC Design Document]
+- [[RBAC Design Document]]

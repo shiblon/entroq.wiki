@@ -66,7 +66,7 @@ When this error is received, then, the following occur:
 
 All else about the task remains the same.
 
-- Modify changes
+- Modify behavior
 
 The `Modify` command needs to be updated to understand the new `Attempt` and `Err` fields in the `Task` structure. In particular, it is expected that commonly needed operations for a `Modify` "change task" operation would be
 
@@ -75,3 +75,37 @@ The `Modify` command needs to be updated to understand the new `Attempt` and `Er
 
 Similarly, for a `Modify` "move to queue" operation, all of the above would also be needed. It is expected to be common for a user to want, for example, to move a task out of an error queue back into its originating queue while resetting `Attempt` and `Err` field to be at default zero values, triggering a "complete retry" of a task that was previously triggering errors, perhaps after some environmental issue in the system has been repaired.
 
+It is proposed that the following `ChangeArg` be added to the existing list:
+
+- `ErrTo`: Changes the `Err` field to the specified value
+- `ErrToEmpty`: A convenience for `ErrTo("")`
+- `AttemptToNext`: Add 1 to the `Attempt` field
+- `AttemptToZero`: Reset `Attempt` to zero.
+
+To update an attempt number within a worker, the following code could be used:
+
+```go
+cli.Modify(ctx, task.AsChange(
+  ErrTo(theError),
+  AttemptToNext(),
+))
+```
+
+To move a task into an error queue, the following could be used:
+
+```go
+cli.Modify(ctx, task.AsChange(
+  QueueTo(errQueue),
+  ErrTo(theError),
+))
+```
+
+To move a task *back out of* and error queue, the following would be used:
+```go
+cli.Modify(ctx, task.AsChange(
+  QueueTo(originalQueue),
+  ErrToEmpty(),
+  AttemptToZero(),
+))
+
+Finally, `eqc` would have its `mod` command adjusted to accept flags that accomplish these things for a given task. It already supports queue movement. A new flag allowing `Err` and `Attempt` to be reset simultaneously would also be added, allowing it to be easily moved out of an error queue from the command line.

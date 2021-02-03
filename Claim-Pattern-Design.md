@@ -98,6 +98,15 @@ Currently, the non-background work done in `Notify` can be moved inside the goro
 
 Thus, `Notify` can remain very fast from the caller's perspective, at the expense of some slight additional RAM being used in cases where there are no listeners at all that match the queue receiving the insertion. This may be a reasonable tradeoff.
 
+Pros:
+- No change to the highly subtle `Wait` function is required: listening is simply done on patterns instead of names.
+- This might be a nice extension of the concept in general, and it is backward compatible with "just do equality checks", so long as wildcard characters are not common in queue names (likely).
+- The introduction of a new queue does not incur any additional wait penalty. If it matches a pattern, a waiter will be notified *immediately*, even if this is the first task ever to appear in that queue.
+
+Cons:
+- Patterns may overlap, so possibly multiple notifications will need to be computed and sent in every `Notify` call.
+- A prior optimization is removed: when there are no listeners on relevant queue, either a linear search through patterns must be done, slowing down insertion, or a goroutine will be created where none was needed before, resulting in slightly increased memory and CPU load for creation and cleanup of a goroutine.
+
 ### Possible Solution 2: Convert Patterns to Lists
 
 In this possible solution, the `TryClaim` behavior would still change to understand patterns natively as before, but no changes would be made to `subq` at all. All of the changes would be in the implementation of the *condition function* given to the `Wait` function.
@@ -174,7 +183,7 @@ func WaitTryClaim(ctx context.Context, eq *ClaimQuery, tc BackendClaimFunc, w Wa
 		// TODO: move to a function to get proper defer behavior.
 		defer cancel()
 
-		queues := computeQueuesFromPattern(eq.Queues)
+		queues := computeQueuesFromPatterns(eq.Queues)
 		if len(queues) == 0 {
 			select {
 			case <-time.After(cancelTime):
@@ -204,3 +213,15 @@ func WaitTryClaim(ctx context.Context, eq *ClaimQuery, tc BackendClaimFunc, w Wa
 	return task, nil
 }
 ```
+
+This is obviously a bit more complex than before, but conceptually it is pretty straightforward. First, we _compute_ the queue list instead of just setting up patterns, relying on the implicit equality checking behavior of `subq` without changing it at all. Additionally, instead of only canceling the `Wait` if the parent context is canceled, we create a child context and pass that in (`oneShotCtx`) with its very own timeout, here set to be 1 minute by default (twice the normal polling time). We then start a loop that only terminates if the parent context is canceled, an error occurs, or our task is found.
+
+If the child context is canceled, we timed out waiting for one of the queues to have an available task, so we go around again, recomputing the queue list in case something has changed (a queue became empty, or new matching queues were added). We then execute the normal `Wait` routine once more, this time with a possibly different list.
+
+This allows us to respond to changes in available queues in the system, albeit with some lag: the `computeQueuesFromPatterns` function has to make a request to the system to enumerate all matching queues for the given patterns, each time around the loop. This is not likely to produce a large or slow response, but it can result in possibly costly network round trips (as does each trip around the polling loop). That said, it can be tuned to not generate too much extra traffic.
+
+Pros:
+- No change to the subtle semantics of `subq`, which is useful in its own right.
+
+Cons:
+- Introduces additional latency and network requests to enumerate matching queues, and does not respond quickly when queues are added or deleted.

@@ -73,7 +73,7 @@ The `Wait` action is significantly more complex, involving a cleanup goroutine i
 - Add a listener to each of the specified queues (`Wait` can wait on a list of queues)
 - In a loop checking on the "claim worked" condition (initially `false`)
   - Construct a `select` statement (using reflection) that waits on all of those notification channels in separate cases, with context and timeout trapdoors,
-  - Bail out of the context was canceled,
+  - Bail out if the context was canceled,
   - Or continue around to the condition check if not. If true, all done, exit the function.
 
 The condition function has side effects, namely it produces a claimed task if there is one. This is essential to the operation of the notification: checking the condition produces a desired side effect when that condition is true.

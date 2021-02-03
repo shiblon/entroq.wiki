@@ -55,4 +55,30 @@ One possibility is to have listeners unsubscribe periodically (they already do t
 
 Furthermore, there is a subtle issue with a listener watching for a queue pattern whose match list is empty, but becomes non-empty later. An entirely new mechanism for idling until the queue list changes would need to be introduced just to handle this possibility.
 
-TODO
+The current subscription mechanism has two parts, which need to be described in order to understand the proposed change. These parts are `Notify` and `wait`.
+
+The `Notify` action is designed to be as fast as possible, completely non-blocking, so that task insertion does not wait around for someone to pick it up (particularly if nobody is listening). In other words, inserting a new task should not have to wait on consumers in any way. Task producers should not have to care whether there is anyone listening.
+
+The `Notify` action carries out the following steps:
+
+- Lock the list of queues for a short time. During that time, do
+- Find the structure for the queue of interest (you can only notify on a single queue).
+- If nobody is listening, quit, release the lock.
+- Start a goroutine that, in the background, attempts to push the notification onto the queue's listener channel, or quits if it can't after a given time.
+
+Thus, the actual push happens in the background, and is attempted multiple times, so long as there are listeners on that channel (if not, it gives up). This allows `Notify` to be very fast, at the expense of a short-lived goroutine.
+
+The `Wait` action is significantly more complex, involving a cleanup goroutine in addition to a looping condvar check:
+
+- Add a listener to each of the specified queues (`Wait` can wait on a list of queues)
+- In a loop checking on the "claim worked" condition (initially `false`)
+  - Construct a `select` statement (using reflection) that waits on all of those notification channels in separate cases, with context and timeout trapdoors,
+  - Bail out of the context was canceled,
+  - Or continue around to the condition check if not. If true, all done, exit the function.
+
+The condition function has side effects, namely it produces a claimed task if there is one. This is essential to the operation of the notification: checking the condition produces a desired side effect when that condition is true.
+
+Making this work for queue patterns has obvious issues. First, the `subq` implementation keeps track of notification channels, one per queue of interest. This allows for notification on one queue to not starve a notification for another, which is very important: many workers can be notified (essentially) at the same time for multiple task insertions into different queues. Without this mechanism, queue notification would be more highly linearized, potentially.
+
+
+- 

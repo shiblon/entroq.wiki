@@ -80,5 +80,26 @@ The condition function has side effects, namely it produces a claimed task if th
 
 Making this work for queue patterns has obvious issues. First, the `subq` implementation keeps track of notification channels, one per queue of interest. This allows for notification on one queue to not starve a notification for another, which is very important: many workers can be notified (essentially) at the same time for multiple task insertions into different queues. Without this mechanism, queue notification would be more highly linearized, potentially.
 
+### Possible Solution 1: Randomized Notify over Pattern Channels
 
-- 
+The existing implementation keeps a channel per queue of interest. This effectively requires equality checks on the `Notify` semantics: one queue is notified, and one channel receives that notification. But, if all waiters were subscribing not to queues, but to queue *patterns*, then the subscription functionality would work precisely as before: they would wait on a list of channels in a dynamic `select` statement, on a condition that fires when a successful claim is made (on a pattern, of course).
+
+The primary difference here is that `Notify` does not have exactly 1 or 0 candidate channels to notify anymore: it now has potentially many *matching* channels to notify on, and must select one of them.
+
+The current behavior of `Notify` is a little bit more complex than was described previously. It first checks that there are any listeners on the channel of interest (matching the exact queue name). If there are no listeners on that single channel, it quits. The background routine in which notification is actually performed has to check that condition in a loop, as well, while attempting to push a value onto a channel that may or may not have any listeners (or even exist), relying on `select` behavior for `nil` channels (always block) being the same as a channel with no listeners. After a short time sleeping, it checks whether there are listeners, and tries again if there are, or drops the notification on the floor if there are not.
+
+Thus `Notify` can drop notifications without any trouble if nobody cares about them.
+
+This behavior is achievable in the new pattern-based regime. Instead of notify checking only a single queue (now a *pattern*), it would have to iterate through all known patterns, filter on those that match and those that do not, and produce a randomized list of queue patterns to notify.
+
+It would then, much in the same way that `Wait` does, dynamically construct a `select` statement that simultaneously tries to push onto all of the relevant channels, with the first success causing the others to fail. If a timeout occurs instead, then the list of random channels would be checked to see if any of them have a listener, the list would be reduced to those that do, and the loop would start again.
+
+Currently, the non-background work done in `Notify` can be moved inside the goroutine. There is a performance optimization in place right now that doesn't even create the goroutine if the channel does not exist or nobody is listening to it. This optimization, which fails to create a goroutine when there is no chance that `Notify` can trigger any listener claims, is not strictly necessary, as goroutines are cheap to create and destroy when they are not performing blocking IO, as is the case here (they are only potentially blocking on mutexes and channels, and thus do not need to be given an entire thread).
+
+Thus, `Notify` can remain very fast from the caller's perspective, at the expense of some slight additional RAM being used in cases where there are no listeners at all that match the queue receiving the insertion. This may be a reasonable tradeoff.
+
+### Possible Solution 2: Convert Patterns to Lists
+
+In this possible solution, the `TryClaim` behavior would still change to understand patterns natively as before, but no changes would be made to `subq` at all. All of the changes would be in the implementation of the *condition function* given to the `Wait` function.
+
+In `WaitTryClaim`...

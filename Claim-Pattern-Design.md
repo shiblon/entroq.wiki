@@ -102,4 +102,105 @@ Thus, `Notify` can remain very fast from the caller's perspective, at the expens
 
 In this possible solution, the `TryClaim` behavior would still change to understand patterns natively as before, but no changes would be made to `subq` at all. All of the changes would be in the implementation of the *condition function* given to the `Wait` function.
 
-In `WaitTryClaim`...
+In `WaitTryClaim`, the condition function currently reads like this (simplified for the purposes of this discussion):
+
+```go
+var task *Task, condErr error
+cond := func() bool {
+  task, condErr = backendClaim(ctx, claimQuery)
+  return task != nil || condErr != nil
+}
+```
+
+If the condition function is `false`, then the `Wait` loop quits, one way or another. Otherwise it goes around again, `select`ing on the channels that represent queues it is waiting on. Remember, the structure of `Wait` looks like this (simplified for discussion):
+
+```go
+// Attempt to claim something from the queues, if failed, wait on channels.
+for !cond() {
+  cases := constructSelect(listeners)
+  chosen, _, _, := reflect.Select(cases)
+  if chosen == 0 {
+    // Context canceled (because it's the first entry in the constructed select).
+    return fmt.Errorf("subq wait multi: %w", ctx.Err())
+  }
+  // All other cases trigger another test of the condition, which causes a claim to be attempted.
+}
+```
+
+The constructed select has a trapdoor after (by default, configurable) 30 seconds, in which case it goes around again even if nothing else fired. This can be taken advantage of the fact that `Wait` adds listeners when it starts, and removes them when it quits, and that a context timeout causes it to quit immediately.
+
+Thus, we can change the `WaitTryClaim` `cond` function without changing `subq` *at all*, by having it periodically check the queue names in the system, get a list of matching ones, and try again every time the context is canceled. The complete current implementation is now shown below, for comparison with the proposed change:
+
+```go
+func WaitTryClaim(ctx context.Context, eq *ClaimQuery, tc BackendClaimFunc, w Waiter) (*Task, error) {
+	var (
+		task    *Task
+		condErr error
+	)
+	pollTime := eq.PollTime
+	if pollTime == 0 {
+		pollTime = DefaultClaimPollTime
+	}
+	if err := w.Wait(ctx, eq.Queues, pollTime, func() bool {
+		// If we get either a task or an error, time to stop trying.
+		task, condErr = tc(ctx, eq)
+		return task != nil || condErr != nil
+	}); err != nil {
+		return nil, errors.Wrap(err, "wait try claim")
+	}
+	if condErr != nil {
+		return nil, errors.Wrap(condErr, "wait try claim condition")
+	}
+	return task, nil
+}
+```
+
+The proposed change would look something like this:
+
+```go
+func WaitTryClaim(ctx context.Context, eq *ClaimQuery, tc BackendClaimFunc, w Waiter) (*Task, error) {
+	var (
+		task    *Task
+		condErr error
+	)
+	pollTime := eq.PollTime
+	if pollTime == 0 {
+		pollTime = DefaultClaimPollTime
+	}
+
+	cancelTime := 2 * pollTime
+	for {
+		oneShotCtx, cancel := context.WithTimeout(ctx, cancelTime)
+		// TODO: move to a function to get proper defer behavior.
+		defer cancel()
+
+		queues := computeQueuesFromPattern(eq.Queues)
+		if len(queues) == 0 {
+			select {
+			case <-time.After(cancelTime):
+				continue
+			case <-ctx.Done():
+				return nil, errors.Wrap(err, "wait try claim, no matching queue wait")
+			}
+		}
+
+		if err := w.Wait(oneShotCtx, queues, pollTime, func() bool {
+			// If we get either a task or an error, time to stop trying.
+			task, condErr = tc(ctx, eq)
+			return task != nil || condErr != nil
+		}); err != nil {
+			if IsCanceled(err) && ctx.Err() == nil {
+				// Our child context was canceled, not the parent. We should go
+				// around again, recomputing the queue list.
+				continue
+			}
+			return nil, errors.Wrap(err, "wait try claim")
+		}
+		if condErr != nil {
+			return nil, errors.Wrap(condErr, "wait try claim condition")
+		}
+	}
+
+	return task, nil
+}
+```

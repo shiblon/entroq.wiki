@@ -107,5 +107,6 @@ cli.Modify(ctx, task.AsChange(
   ErrToEmpty(),
   AttemptToZero(),
 ))
+```
 
 Finally, `eqc` would have its `mod` command adjusted to accept flags that accomplish these things for a given task. It already supports queue movement. A new flag allowing `Err` and `Attempt` to be reset simultaneously would also be added, allowing it to be easily moved out of an error queue from the command line.

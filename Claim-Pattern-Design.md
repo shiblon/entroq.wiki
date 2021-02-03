@@ -1,0 +1,43 @@
+# Claim Pattern Design
+
+The current `Claim` operation allows a list of queues to be specified, which are claimed from on a random basis. This allows for things like "fast lanes" to be implemented without starvation, working like an express line in an amusement park: by virtue of being a shorter line, everything in that line gets serviced more quickly while the longer line still makes progress. This approach is useful and works well. There are, however, some potential use cases for a different way of specifying multiple claim queues for a single worker: a queue "pattern". This document outlines a proposed design for specifying claim queues using a set of patterns, in addition to the existing list of queues. This proposal explicitly does *not* aim to remove the ability to have a strict-equality version of testing for queue suitability in the claims process.
+
+## Motivation
+
+There are times when the desired worker queues are not known at compile time. For example, it may be that a worker should listen on *one or more* queues with a common prefix. This could grant some significant flexibility to systems that need to introduce, if only for a short time, e.g., for testing, an extra fast lane that normally does not exist, and is not expected to exist again (of course, this is ripe for abuse, so the ability for RBAC to specify precise queue names accessible by certain users will be an important consideration).
+
+Occasionally it makes sense to specify that producers of tasks all use their own individual queues, but to have a worker load balance between them all. This can allow, for example, users to be given their own output queues with individual RBAC policies for those users, while the system processes them all, no matter when or how they appear, so long as they match an expected pattern.
+
+This idea was originally motivated by the need for fast lane behavior in a system that did not have fast lane queues listed in any worker flags. If it had been possible to specify a pattern for the worker's target queues, it would have been possible to create and test fast lanes without restarting workers and disrupting ongoing tasks. The user-specific use case came up shortly thereafter, where a small set of workers needed to service an unknown number of user queues in roughly round-robin fashion. In short, it would have been useful for workers to be configured once to run on multiple queues simply for purposes of load balancing, where everyone's work gets slightly more laggy, but the system continues making progress across multiple queues. Since the actual queue names were not known ahead of time, this was impossible to do without disruptive reconfiguration events for every added user.
+
+## Possible Issues
+
+This proposal has a couple of issues of note. Pattern-based claim behavior was considered when the multi-queue functionality was originally introduced, as a more general solution to the problem. It was originally rejected for one important reason: it requires runtime awareness of queue existence for each claim. This need is driven by the subscription behavior of the system: multiple queues are subscribed to, and if any of them match, then any waiters are notified when something is inserted into one of them.
+
+Furthermore, in-memory implementations of the queue system are not indexed for patterns; they are simply maintained in a hash structure, which uses equality checks to find relevant queues for claims. The postgres-based implementation would not present much of a problem, provided that the pattern syntax is easily converted to an indexable value, but the in-memory implementation could require traversing the entire set of queue names for each claim, checking for pattern matches.
+
+Rather than create a design for this at the time, it was deemed safer to simply use a list of known queue names and call it a day.
+
+The in-memory case is not expected to be a common production use case, however, and the issues there can be mitigated by allowing some lag time between the introduction of a new queue and it being added to a claim list. In fact, it would be possible to implement queue patterns using only a side process that lists queue names and filters them based on the pattern, providing them periodically to the worker to update its claim queries. Similar changes could be made to the subscription service, but with some added race conditions that may not be desirable.
+
+## Alternatives Considered
+
+There is a recipe that can act like a queue pattern watcher without imposing any additional behavioral constraints on the system itself. Consider a worker `wOriginal` that watches a single queue (or known set of queues, as is supported now). If it becomes desirable to have this worker suddenly load balance across any queues that match a pattern, it is possible to create a new worker (not using existing worker library functionality, but a brand new implementation) called `wFanIn` that does the following:
+
+- Periodically list queues, match against pattern, and produce a match list.
+- Run a worker process against that match list, update every time a new match list is produced.
+- Each time a task is pulled from the match list, push it into the `wOriginal` queue.
+- Try not to fill that queue up (so take breaks between claims if the `wOriginal` queue is getting beyond a certain nominal size).
+
+This pattern can be quite effective, but is hard to implement. The reason the current proposal is under consideration is that this use case is likely to be somewhat *common*, and the solution is likely to be fairly subtle using existing primitives. Adding a new claim query for queue patterns provides a new and powerful primitive that makes this trivial to accomplish.
+
+Combining this with RBAC policies that have awareness of patterns can allow safety to be built in, as well.
+
+## Implementation Notes
+
+To implement this change, the following will need to be done:
+
+- Add `QueuePatterns` to the `ClaimQuery` structure, with new query syntax. The existing `Queues` field would continue working strictly on equality checks.
+- The backend `TryClaim` functions will need to learn about patterns.
+- The `Waiter` interface will need to accept patterns.
+- The `subq` implementation will need to accept patterns.

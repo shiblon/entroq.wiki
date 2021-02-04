@@ -1,4 +1,4 @@
-# Claim Pattern Design
+# Claim Pattern Proposal
 
 The current `Claim` operation allows a list of queues to be specified, which are claimed from on a random basis. This allows for things like "fast lanes" to be implemented without starvation, working like an express line in an amusement park: by virtue of being a shorter line, everything in that line gets serviced more quickly while the longer line still makes progress. This approach is useful and works well. There are, however, some potential use cases for a different way of specifying multiple claim queues for a single worker: a queue "pattern". This document outlines a proposed design for specifying claim queues using a set of patterns, in addition to the existing list of queues. This proposal explicitly does *not* aim to remove the ability to have a strict-equality version of testing for queue suitability in the claims process.
 

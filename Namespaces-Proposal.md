@@ -50,7 +50,7 @@ Another option is to make namespaces a first-class citizen in EntroQ. This would
 - Backends would need to learn about namespaces, and change their table or internal structures to match not only on queue names, but namespaces as well.
 - All queue-spec config options would need to include the namespace, or grow a new option that specifies both. Traditionally this means "namespaces won't be used at all", but it also means that, when used, the semantics are very clear.
 - SubQ would need to learn about namespaces, or we would need to send it prefixed queue names so it wouldn't have to (this is likely fine).
-- For the [[RBAC Design Document]] proposal, namespaces would need to be included in the authorization information sent to the policy agent.
+- For the [[RBAC-Proposal]], namespaces would need to be included in the authorization information sent to the policy agent.
 
 Adding a new field is not a breaking change for API clients: they simply won't specify the new field, it will be empty, and everything will be in the default blank namespace. That is not a problem. When users determine that they want namespaces, they can upgrade their client, and it will suddenly be available to them on the server, which might have been upgraded earlier.
 

@@ -1,4 +1,4 @@
-# RBAC Design Document
+# RBAC Design Proposal
 
 ## Introduction
 

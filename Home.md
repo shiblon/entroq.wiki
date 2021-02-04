@@ -1,6 +1,6 @@
 EntroQ design proposals:
 
-- [[RBAC Design Document]]
+- [[RBAC Proposal]]
 - [[First Class Worker Retries Proposal]]
 - [[Namespaces Proposal]]
 - [[Claim Pattern Proposal]]

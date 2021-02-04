@@ -299,4 +299,39 @@ Keeping in mind that multiple such patterns can be specified for a single worker
 
 ### Internal Wildcards
 
-Should internal wildcards be supported? This is unclear
+Should internal wildcards be supported? This is unclear. It would undeniably be useful. For example, it could be quite useful to have a worker whose job it is to process error tasks. Such a worker, considering the examples above, could match on the following, if internal wildcards were permitted in the match language:
+
+`/namespace/path/to/queue/*/err`
+
+Not only is this nice and clean, it has widely understood semantics: exactly one path component can occupy the position of `*`. Consider this, as well:
+
+`/namespace/**/*/err`
+
+The semantics of this are also clear, based on common use in git and other tools: any number of path components can match `**`, including zero components, and there must be one component in the space occupied by `*`.
+
+Because these strings still begin with constants, there are *still prefix searchable*, though slightly more work might need to be done to omit irrelevant queue names from consideration. In a database like Postgres, we appear to be back to indexing regular expressions, but with an important caveat: these patterns are all left-anchored. Any left-anchored pattern can benefit from a standard BTREE index, though some additional searching might be done on the returned results. Thus, we can implement this reasonably efficiently with default settings, while posting advice that wildcards be pushed as far to the right as possible to improve performance on match claims. This is typically possible to do, because multiple patterns can be specified, and it is relatively unusual to want to, say, get every possible error queue and do something with it. That would be inadvisable for many reasons, performance being one of them.
+
+Thus, the `/namespace/**/*/err` example could be supported, but would not be encouraged or advisable.
+
+### Postgres Implementation of Wildcards
+
+To implement `*` and `**` in Postgres, assuming basic path semantics, we can make a relatively simple transformation from these wildcards to regular expressions:
+
+`^/namespace/.*/[^/]*/err$`
+
+We must, of course, be careful to escape any regular expression characters that might appear in the pattern, such as `.`, among others. This can be achieved with standard regular expression escape utilities, such as `regexp.QuoteMeta` in Go.
+
+While this entire proposal strongly suggests path semantics for queue names, this feels familiar to users, is fairly efficient (or can be made to be so), is lightweight, and is easily represented as a regular expression, with a simple transformation. These all play well with the stated goals above.
+
+### Change or Augment Queue Lists
+
+The final issue to tackle is whether to change EntroQ itself to *always* assume that `Claim` queue lists are patterns, or to add a `QueueGlobs` entry to the `ClaimQuery` struct and treat that differently than other things.
+
+On the one hand, the likelihood that `*` and `**` are used in existing queue names is small, and EntroQ is still at major version 0, allowing for some backward incompatibility to be introduced. Furthermore, the `subq` implementation changes remain quite simple if the search space is flat: equality checks existing alongside pattern checks. Because patterns will always be prefix-anchored, these can sort together nicely if needed, and this can help with simple in-memory indexing.
+
+On the other hand, keeping things separate allows for further augmentation of the protocol in the future, without requiring changes to `subq`: a `QueueGlobs` entry can simply be thrown in with the rest of the matches, and `subq` can get intelligent about globs just like the rest of the code. This limits escaping to places that explicitly need it, and allows for queue lists to still be supported precisely the same as before: without escaping, assuming direct character equality checks.
+
+Here we propose, therefore, that the `SubQ.Wait` method be changed to accept not a list of queue names, but a variadic list of options, where an exact match queue name can be specified, or a glob match queue pattern can be given, and the `subq` implementation can decide exactly how to process those, without requiring the user to escape all queue lists when patterns are not desired (subq might escape them internally and flatten the structure, but this can be a detail hidden from the user).
+
+Similarly, the `Claim` implementations on the frontend and backend will need to learn about exact vs. glob match for queue names. Postgres queries will need to learn about glob-to-regex transformations, and in-memory queries will need to implement some kind of relatively efficient queue-name listing process for claim attempts, likely using binary search, or similar.
+

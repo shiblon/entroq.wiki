@@ -1,4 +1,4 @@
-# RBAC Design Proposal
+# RBAC Proposal
 
 ## Introduction
 

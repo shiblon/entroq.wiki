@@ -321,7 +321,7 @@ To implement `*` and `**` in Postgres, assuming basic path semantics, we can mak
 
 We must, of course, be careful to escape any regular expression characters that might appear in the pattern, such as `.`, among others. This can be achieved with standard regular expression escape utilities, such as `regexp.QuoteMeta` in Go.
 
-While this entire proposal strongly suggests path semantics for queue names, this feels familiar to users, is fairly efficient (or can be made to be so), is lightweight, and is easily represented as a regular expression, with a simple transformation. These all play well with the stated goals above.
+While this entire proposal strongly suggests path semantics for queue names, this feels familiar to users, is fairly efficient (or can be made to be so), is lightweight, and is easily represented as a regular expression with a simple transformation. These all play well with the stated goals above.
 
 ### Change or Augment Queue Lists
 
@@ -335,3 +335,15 @@ Here we propose, therefore, that the `SubQ.Wait` method be changed to accept not
 
 Similarly, the `Claim` implementations on the frontend and backend will need to learn about exact vs. glob match for queue names. Postgres queries will need to learn about glob-to-regex transformations, and in-memory queries will need to implement some kind of relatively efficient queue-name listing process for claim attempts, likely using binary search, or similar.
 
+## Decision Summary
+
+- `ClaimQuery` will obtain a new field: `QueueGlobs`, which is a list of glob patterns as described above.
+- `QueueGlobs` patterns only allow `*` and `**`, and will never allow them on the left side of a queue pattern.
+- `SubQ.Notify` will be changed to notify on any matching subscriber queue.
+- `SubQ.Wait` will be changed to use the variadic options pattern instead of a position-based queue name list, allowing exact and glob matches to be specified.
+- `ClaimQuery` will get a new `QueueGlobs` field (as will its protobuf counterpart)
+- A new `ClaimOpt` function called `FromGlob` will be created that accepts queue glob patterns, similar to how `From` specifies exact queue names.
+- `EntroQ.TryClaim` and `EntroQ.Claim` will be changed to understand the new `QueueGlobs` field in `ClaimQuery`
+- Backend implementations of `TryClaim` and `Claim` will need to change to allow glob patterns
+  - In-memory needs to have fast generation of a randomized queue list, and
+  - Postgres needs to have a different `WHERE` clause for glob patterns that produces regular expressions that are left-anchored.

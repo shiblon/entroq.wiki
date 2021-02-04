@@ -225,3 +225,78 @@ Pros:
 
 Cons:
 - Introduces additional latency and network requests to enumerate matching queues, and does not respond quickly when queues are added or deleted.
+
+## Algorithm of Choice
+
+Of the solutions presented above, the change to `Notify` is the cleanest, maintains generality best, and retains "instant notice" behavior for subscribers that are waiting on a notification. The change to the condition function has the downside of making subscribers wait for the first insertion, which is _the most common case in workqueue management_. It is important not to slow down the common case, where a queue is nominally empty, and a worker wants to respond immediately to a task's arrival in a queue that matches on a pattern.
+
+## Pattern Representation
+
+The choice of pattern representation is fairly critical to this process. Some patterns are more indexable than others for modern databases, for example. Taking Postgres as exemplary, we have some interesting options:
+
+- BTREE indexes are very, very good at prefix match, but pretty terrible at suffix match, and are fairly compact.
+- pg_trgm GIST/GIN indexes are relatively good at regular expression match and suffix match, but are much less compact.
+
+It has thus far been traditional to treat queues as though they were POSIX path names, approximately, where components of a queue name are separated by slashes. In some instances, queue names look and feel like more general URIs, where a domain component can come at the beginning. We are not aware of anyone using a scheme (e.g., `https://`) to prefix a queue name, though this is absolutely allowed: queue names are simply strings.
+
+With queue names being strings, ideally arbitrary matching should be allowed, but this is impractical, adds complexity and brittleness to configurations (such as those that might be attempting to make access decisions on queue names), and forces us to use special database modules (when they even exist).
+
+All databases worth talking about support some kind of fast prefix search. Some support fast regular expression search, but many do not.
+
+### Pattern Syntax Goals
+
+With all of the above said, the following feel like reasonable goals for our pattern syntax:
+
+- Lightweight (few operators, easy to read)
+- Easy to index in common databases without special modules or separate index strategies
+- Likely to be easily represented in access control policy configurations (e.g., https://openpolicyagent.org)
+- Familiar
+
+This last point merits some additional thought. The idiomatic tradition of using path separators to represent queue name components was not chosen idly: paths feel familiar to programmers, they tend to proceed from abstract to concrete as they move left to right, they support domain component prefixes to look like URIs, and the familiar glob syntax (with the `**` recursive descent enhancement) is lightweight and easy to read.
+
+### Prefix Match Globbing
+
+That said, introducing something as general as globs can unnecessarily complicate the implementation, when use cases might easily be changed to satisfy prefix match, instead.
+
+For example, consider the current behavior of the `MoveTaskError` in the EntroQ worker implementation: by default it appends `/err` to the end of the queue name and moves the task there. If prefix match were the only possible search methodology, this would cause trouble for a worker intending to read every matching queue *except* the error queue (which we should assume is true). Concretely, consider that a worker is searching for the pattern
+
+`/namespace/path/to/queue/**`
+
+and producers are adding things to the following queues at irregular intervals:
+
+`/namespace/path/to/queue/a`
+`/namespace/path/to/queue/b`
+`/namespace/path/to/queue/c`
+
+If an error occurs in a task from queue `/namespace/path/to/queue/a`, it is then (by default in the current implementation) moved to `/namespace/path/to/queue/a/err`
+
+This causes a problem, because the worker just moved the task out of the way so it could proceed, but now the error is in its match path, and it will claim it when it can!
+
+This issue could be solved by changing the default error behavior, for example, to go back one path element and add it there, but even that is not enough for this pattern! It will now be in `/namespace/path/to/queue/err/a`, which still matches. The worker would need to be smart enough to know how to place the `err` component so that it *cannot* match any of the specified patterns, and that might be a bit too much to ask. It could, of course, knowing that the pattern is a prefix match, place `/err` at the beginning of the pattern (or something similar, like `err://`), but this is undesirable for a couple of reasons:
+
+- It breaks the concept of abstract-to-concrete: we have a very concrete thing now on the left: the error state of a specific queue
+- It makes it hard to introduce a concept of namespaces, alluded to here, as the "most abstract" generalization over paths, without doing some gymnastics to ensure that namespaces are a first-class idea (something that has yet to be decided).
+
+This kind of automatic move behavior is helpful and desirable, so it is important not to break that use case: the ability to find and operate on error queues automatically, where the original queue name is easily extracted, but path semantics remain intact, is worth keeping around.
+
+Looking at the above, it seems clear that, were `*` and `**` both supported, *but only as trailing characters*, we would get simple prefix search *and* sane suffixing behavior in the presence of match patterns: the above pattern could, in this case, be changed to
+
+`/namespace/path/to/queue/*` (just one `*`)
+
+and it would then match all of
+
+`/namespace/path/to/queue/a`
+`/namespace/path/to/queue/b`
+`/namespace/path/to/queue/c`
+
+and would _not_ match
+
+`/namespace/path/to/queue/a/err`
+
+or any other `/err`-suffixed path name, because the `*` operator only matches up to the end of the string or the next `/` encountered.
+
+Keeping in mind that multiple such patterns can be specified for a single worker, this should allow for fast prefix search using standard indexing, permits simple sorting of patterns for in-memory implementations that want to use binary search to find the first relevant pattern, and looks and feels like globs without going overboard.
+
+### Internal Wildcards
+
+Should internal wildcards be supported? This is unclear

@@ -111,8 +111,10 @@ One possible downside is that parameter path components have the opportunity to 
 
 ## NOTE After Implementation Attempt
 
-Commit 379659bb4aea22980f61ff53d26efed771f735c8 has the change that provides a `queues` module that can be used to manipulate queue names easily, and adds `Namespace` functions to the `Task` and `TaskData` objects. It is merely a convenience, informational only, that helps to get useful values from queue names in a correct and consistent way.
+Commit https://github.com/shiblon/entroq/commit/379659bb4aea22980f61ff53d26efed771f735c8 has the change that provides a `queues` module that can be used to manipulate queue names easily, and adds `Namespace` functions to the `Task` and `TaskData` objects. It is merely a convenience, informational only, that helps to get useful values from queue names in a correct and consistent way.
 
 After poking around at the potential for including a `WithDefaultNamespace` option for the client, it became clear that there was a significant issue: there is, in that scenario, no way to say "I need to write a task with no namespace at all". An empty namespace results in `/ns=` being prepended to a queue name, and unless we start polluting the entire set of libraries and helpers with "namespace choice" functions, the experience will be inconsistent at best and incredibly frustrating at worst. The workaround would be to create another client with no namespace restrictions, but that essentially means that people would _always_ choose to do that, rather than carry two clients around for queue interoperability.
 
 The decision made after that was to leave the convenience functions for queue names in place, but to keep the client module free of them (no `Namespace` functions on `Task` and `TaskData`). The proper way to ensure that namespaces are correctly used is actually to implement the [[RBAC Proposal]], where enforcement of "this namespace is yours" drives behavior, not "this is super convenient and I love it", since that is unobtainable.
+
+The change removing the task and task data fields is in commit https://github.com/shiblon/entroq/commit/547d33ffdc38343db9d4fc2e3f2889dcf8bd292b.

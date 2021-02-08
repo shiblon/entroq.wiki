@@ -66,3 +66,13 @@ message AuthorizationResponse {
 It would be expected to return a JSON version of these protos, and the server code would deserialize that into proto objects to determine what happened.
 
 When communicating such errors back to the client over gRPC, the status will be converted to an appropriate gRPC error code, and the details will be added as they are now for `Modify` errors, allowing the client library to convert them to easily-inspected structures, as is currently done with `Modify`.
+
+## Envoy
+
+It turns out that Envoy has an OPA filter, where it can capture gRPC and forward it to OPA for decision-making. This means, importantly, that the EntroQ service itself does not need any changes to support RBAC: so long as access is determined by static factors, not by dynamic system state (such as the presence or absence of a particular queue), then access can be managed before traffic comes to the service itself.
+
+This proposal, including when considered in light of the [[Claim Pattern Proposal]], is directly in line with this kind of RBAC approach: every access decision can be made before the system is ever queried, including for patterns. This means, among other things, that decisions made based on queue prefixes can exclude any patterns that use wildcards in those prefixes.
+
+In other words, it is fine that `/ns=*/path` be rejected when `/ns=mynamespace/path` is otherwise accepted by OPA: it is impossible to determine whether the wildcard matches something that should be rejected without querying the queues themselves. Therefore, exact-match access determination makes sense in all cases, and the two above examples would be considered "not a match".
+
+Because there are many authentication approaches, it is advantageous to avoid pushing authentication knowledge into EntroQ itself, leaving that to systems that are designed to be flexible and to proxy to the system.

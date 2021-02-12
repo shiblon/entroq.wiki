@@ -100,7 +100,7 @@ cli.Modify(ctx, task.AsChange(
 ))
 ```
 
-To move a task *back out of* and error queue, the following would be used:
+To move a task *back out of* an error queue, the following would be used:
 ```go
 cli.Modify(ctx, task.AsChange(
   QueueTo(originalQueue),

@@ -1,3 +1,5 @@
+UPDATE: implemented here https://github.com/shiblon/entroq/pull/24
+
 # Worker Retries Proposal
 
 The worker concept has become a valuable and central abstraction on top of the EntroQ primitives. The ability to claim with renewal, and to handle common error types like "move to another queue" has proven to be so convenient that it can be considered foundational behavior.

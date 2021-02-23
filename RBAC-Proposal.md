@@ -85,58 +85,70 @@ type AuthzError struct {
 }
 ```
 
+Standard facilities for getting an appropriately structured error from an `error` type (`errors.Is` and `errors.As`) can be used to obtain structured data for the error, and its string representation lays out the queues and actions that were disallowed when the error is not `nil`.
+
 ### OPA Query
 
 An OPA query will consist of enough information that a user can be allowed or disallowed from performing a particular task. This will include the following information (which will be represented in the `proto` file, and sent as JSON):
 
-- User information
+- Authorization Context / User information
   - Authorization token(s) from gRPC context (e.g., HTTP headers sent from gRPC client libraries)
-- Endpoint information
-  - QueueStats
-    - Queue query
-  - Tasks
-    - Queue query
-  - Modify
-    - Insert queues
-    - Delete queues
-    - Modify queues
-    - Dependency queues
-    - Whether the claimant ID is overridden
-  - Claim
-    - Queue query (pattern or list)
+- `Request` (as above)
+  - Indicates a set of queues or queue patterns, each with a list of desired actions.
+  - Note that actions do not perfectly mirror requests. Things like "depend" are really "read" actions, and changes from one queue to another are "delete" and "insert" actions from an authorization point of view.
+  - It may be worth considering adding a `Work` constant, as well, since workers always need to do all of `Claim`, `Change` (for refresh), and `Delete`, and these are common enough that making them easy to specify is likely worth the effort.
 
-In all of these cases, the endpoint is the verb (list tasks, modify tasks, claim from queues, get stats, etc.) and the queue queries represent the objects of those endpoints. Access will in all cases be mediated at the queue level, not the task level: if a user has access to do something to a queue, that user has access to do it to all tasks within that queue.
+In all of these cases, access will in all cases be mediated at the queue level, not the task level: if a user has access to do something to a queue, that user has access to do it to all tasks within that queue.
 
-The Modify endpoint is special, in that it can be used by administrators to, for example, delete tasks that are currently claimed by another client. These procedures are typically accomplished by spoofing the claimant ID for those tasks, so the presence of a claimant ID override in a modify endpoint will also be sent to the OPA service, allowing policies to be crafted that allow dangerous things to be done by a subset of users that can normally access the relevant queues.
-
-The response to an OPA request should contain enough information that software can react sanely without parsing error messages. For example, if a Modify procedure fails because a dependent queue cannot be read, that should be listed in a structured way in the error output.
-
-Allowed actions all look the same: a simple "OK" response suffices in those cases. Disallowed actions are what need special attention. It is proposed here that we reuse the `DependencyError` structure, and that a field be added to it to indicate that the action was unauthorized, as opposed to structural. The dependency error protobuf currently contains enums for all basic operations (insert, delete, change, depend) and for claim failures. An additional `READ` entry is proposed so that dependency errors can be returned from read-only endpoints like QueueStats and listing operations like Tasks. When the `READ` value is present in a dependency error, it can list the queues that were disallowed for that read operation, with any reasons that the OPA configuration indicates should be returned.
-
-Thus, an OPA response would be structured as a protobuf containing a `ModifyDep` for details. A message like the following might suffice:
-
-```proto
-enum AuthorizationStatus {
-  ACCESS_OK = 0;
-  ACCESS_DENIED = 1;
-}
-
-message AuthorizationResponse {
-  AuthorizationStatus status = 1;
-  ModifyDep details = 2;
-}
-```
-
-It would be expected to return a JSON version of these protos, and the server code would deserialize that into proto objects to determine what happened.
+The response to an OPA request will look much like the request: a list of queues and their actions that were not allowed. An empty list indicates authorization success.
 
 When communicating such errors back to the client over gRPC, the status will be converted to an appropriate gRPC error code, and the details will be added as they are now for `Modify` errors, allowing the client library to convert them to easily-inspected structures, as is currently done with `Modify`.
 
 ## Envoy
 
-It turns out that Envoy has an OPA filter, where it can capture gRPC and forward it to OPA for decision-making. This means, importantly, that the EntroQ service itself does not need any changes to support RBAC: so long as access is determined by static factors, not by dynamic system state (such as the presence or absence of a particular queue), then access can be managed before traffic comes to the service itself.
+It turns out that Envoy has an OPA filter, where it can capture gRPC and forward it to OPA for decision-making. This seems, on the surface, to mean that the EntroQ service itself does not need any changes to support RBAC: so long as access is determined by static factors, not by dynamic system state (such as the presence or absence of a particular queue), then access can be managed before traffic comes to the service itself.
 
-This proposal, including when considered in light of the [[Claim Pattern Proposal]], is directly in line with this kind of RBAC approach: every access decision can be made before the system is ever queried, including for patterns. This means, among other things, that decisions made based on queue prefixes can exclude any patterns that use wildcards in those prefixes.
+The allure of Envoy is strong because of this, but unfortunately a gRPC-based system will struggle in that environment: Envoy would need access to the proto definitions, and would need to know how to unpack those structures by field. Envoy does support gRPC communication with OPA, but from what is available in documentation and examples, it appears that this is limited to API communication itself, not communication of protobuf structure with attached descriptors that would allow for name-based reflection on the protocol buffer.
 
-In other words, it is fine that `/ns=*/path` be rejected when `/ns=mynamespace/path` is otherwise accepted by OPA: it is impossible to determine whether the wildcard matches something that should be rejected without querying the queues themselves. Therefore, exact-match access determination makes sense in all cases, and the two above examples would be considered "not a match".
+This, unfortunately, rules out Envoy as complete solution without modifying EntroQ: the easiest way to manage passing information about the user (tokens) and desired actions (request, as above), is to add that minimal functionality to the EntroQ `qsvc`: it can intercept requests, pull tokens from the context, and assemble an authorization request for an OPA lookaside. This compromise seems like a reasonable one in this situation, eliminating an additional proxy from the requirements, requiring only an OPA service sidecar.
 
-Because there are many authentication approaches, it is advantageous to avoid pushing authentication knowledge into EntroQ itself, leaving that to systems that are designed to be flexible and to proxy to the system.
+## OPA
+
+When using OPA, particularly from Go code, there is a question of how to deploy it. It has Go libraries that work faster without network round trips to a separate service, which seems attractive.
+
+That said, getting code into OPA while also allowing for
+
+- flexibility in authz token handling
+- flexibility in data sources (permissions structures, indicating what users are allowed to do)
+- robustness in reconfiguration when configs and data change
+
+makes it better to start with a more standalone OPA setup. The only configuration that EntroQ needs to know about is the formulation of the authorization request, which can be similar for many systems, including an internal one. When using OPA within Go directly, many standard facilities have to be reimplemented, such as metrics, file reload, etc.
+
+### Division of Concerns
+
+EntroQ is responsible for two things:
+
+- Pass authorization header information to OPA from the gRPC Authorization context, and
+- Compose and produce an OPA `input` message containing what the user is requesting access to.
+
+Users deploying OPA are then responsible for the remaining things:
+
+- Getting user/role data into OPA (including config refreshes), and
+- Determining whether the authorization request should be satisfied, and if not, why not.
+
+To this end, a set of OPA Rego files are provided that do foundational work:
+
+- Functions for comparing queue names/patterns and action lists.
+- A standard module for producing appropriately-shaped results for authorization queries.
+
+Within the standard modules that provide queue comparison functions and result formatting, there are a couple of hooks that system deployers can engage:
+
+- A method for determining the username.
+- A method for parsing the data indicating what people are able to do.
+- Optionally, a completely different way of working with roles, bindings, etc.
+
+The point is that, so long as a deployer can write basic Rego to convert a token into a username, and a username into a list of allowed `QueueSpec`-shaped structures, then their work is done.
+
+Among other things, this allows system deployers to use all kinds of strategies for getting data into the system and keeping it updated, all natively in OPA. Similarly, we do not tie them to a specific kind of data shape for those permissions. They can just use usernames, they can have roles, they can do more complicated role/user/rolebinding techniques, etc. It's up to them.
+
+We provide a default approach to data that can be included and used, as well.

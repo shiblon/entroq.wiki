@@ -21,6 +21,70 @@ The Open Policy Agent (OPA) is fairly flexible: it can accept relatively arbitra
 
 Currently, a `Modify` action in EntroQ can only (typically) fail due to connectivity or dependency errors: if any of the referenced task ID/Version pairs are not present, a dependency error is returned. With the introduction of RBAC, a new set of authorization errors will need to be allowed and understood, as well. As the `DependencyError` is simply a Go `error` with additional information obtained using type assertions, sending a new kind of error with its own additional context will not be difficult, nor will it interfere with backward compatibility.
 
+The basic data structures in play look like this:
+
+```go
+// Action is an authorization-style action that can be requested (and
+// allowed or denied) for a particular queue spec.
+type Action string
+
+const (
+	Claim  Action = "CLAIM"
+	Delete Action = "DELETE"
+	Change Action = "CHANGE"
+	Insert Action = "INSERT"
+	Read   Action = "READ"
+	All    Action = "ALL"
+)
+
+// Request conatins an authorization request to send to OPA.
+type Request struct {
+	// Authz contains information that came in with the request (headers).
+	Authz *AuthzContext `json:"authz"`
+	// Queues contains information about what is desired: what queues to
+	// operate on, and what should be done to them.
+	Queues []*QueueSpec `json:"queues"`
+}
+
+// AuthzContext represents per-request authz information. It can ideally come in many
+// forms. The first supported form is a "token", such as from an Authorization
+// header.
+type AuthzContext struct {
+	// An HTTP Authorization header is split into its type and credentials and
+	// included here when available.
+	Type        string `json:"type"`
+	Credentials string `json:"credentials"`
+
+	// Never use this in practice. This allows the user to be set directly for testing.
+	// The code checks for this and creates an error if present, unless
+	// specifically allowed for testing.
+	TestUser string `json:"testuser"`
+}
+
+// QueueSpec contains information about a single queue (it is expected that
+// only one match string will be specified. Behavior of multiple specifications
+// is not necessarily well defined, and depends on policy execution order.
+type QueueSpec struct {
+	// Exact match queue string.
+	Exact string `yaml:",omitempty" json:"exact,omitempty"`
+	// Prefix match queue string.
+	Prefix string `yaml:",omitempty" json:"prefix,omitempty"`
+	// Actions contains the desired things to be done with this queue.
+	Actions []Action `yaml:",flow" json:"actions"`
+}
+
+// AuthzError contains the reply from OPA, if non-empty. An empty UnmatchedQueues field implies
+// that the action is allowed.
+type AuthzError struct {
+	User string `json:"user"`
+	// Failed contains the queue information for things that were not
+	// found to be allowed by the policy. It will only contain the actions that
+	// were not matched. If multiple actions were desired for a single queue,
+	// only those disallowed are expected to be given back in the response.
+	Failed []*QueueSpec `json:"failed"`
+}
+```
+
 ### OPA Query
 
 An OPA query will consist of enough information that a user can be allowed or disallowed from performing a particular task. This will include the following information (which will be represented in the `proto` file, and sent as JSON):

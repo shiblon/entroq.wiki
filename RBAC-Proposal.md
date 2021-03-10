@@ -1,5 +1,11 @@
 # RBAC Proposal
 
+## CURRENT STATUS
+
+This proposal is implemented, with example Open Policy Agent configuration, in [Pull Request 25](https://github.com/shiblon/entroq/pull/25). The details look a little different than what is found in this document, but the essential characteristics are the same.
+
+EntroQ was altered to speak directly to Open Policy Agent, sending it a special `authz.Request` and accepting an `authz.AuthzError`. Some core OPA modules are available, as well as examples of how to provide them with what they need (a username and a list of allowed queue specs for the current user).
+
 ## Introduction
 
 There are often situations where access to EntroQ should be restricted to certain users. One may want, for example, to only allow certain users to claim from a certain queue, while allowing other users to add tasks to that queue, but not to delete them.

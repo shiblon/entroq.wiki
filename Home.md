@@ -1,6 +1,7 @@
 EntroQ design proposals:
 
-- [[RBAC Proposal]]
+
 - [[Claim Pattern Proposal]]
+- [[RBAC Proposal]] (implemented)
 - [[Worker Retries Proposal]] (implemented)
 - [[Namespaces Proposal]] (convenience functions implemented)

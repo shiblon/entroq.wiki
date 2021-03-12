@@ -73,6 +73,10 @@ This has the benefit of simplicity: the system does not start up until a success
 
 Finally, an interesting and potentially useful option is to have a process wake up periodically, load a snapshot into memory, replay a WAL fragment, and reserialize it. This has the downside of requiring a great deal more RAM during compaction events: essentially two copies of the system will exist at once, one in the current state, and one approaching a past state.
 
-After considering the above options, compaction on write is not at all attractive, compaction on replay is highly attractive, and compaction in parallel has potential, but may not be a sensible option if memory is constrained.
+### Compaction Implementation
+
+Note that no matter when compaction happens, the implementation will be similar: actual task data will need to be serialized to disk. This dump is quite simple, it is another WAL-formatted structure that simply contains all tasks (which contain information about their own queues, IDs, versions, etc.) serialized using the gob format for speed and simplicity.
+
+As for when compaction happens, after considering the above options, compaction on write is not at all attractive, compaction on replay is highly attractive, and compaction in parallel has potential, but may not be a sensible option if memory is constrained.
 
 Compaction on replay will thus be enabled by default, and compaction in parallel will be an option provided to users with documented caveats on RAM requirments being spiky for such a system.

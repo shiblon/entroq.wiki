@@ -1,4 +1,4 @@
-# WAL Proposal for In-Memory Implementation
+# Write-Ahead Log Proposal for the In-Memory Implementation
 
 The in-memory implementation of EntroQ is extremely fast, even though it relies on whole-system locks to manage tasks. Tasks are easily found in memory, and queues are each given their own heap structure, making true multi-user parallel access unnecessary for any reasonable application. Indeed, Google's original Task Master (Workflow System) on which this idea is based (from the SRE Book) is a single-threaded singleton and still handles a great deal of load.
 

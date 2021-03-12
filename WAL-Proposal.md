@@ -41,10 +41,38 @@ For particularly sensitive situations, a user option to sync every time can also
 
 If desired, an option to sync every N commits can also be given, striking a balance between safety and performance. To ensure that these commits are serialized without incurring an unnecessary sync penalty on random transactions, they can be pushed into a write operation channel consumed by a single goroutine, and that goroutine can be responsible for counting the remaining steps to a forced filesystem sync operation. With an appropriately sized channel buffer, this can be relatively non-blocking. It will still result in slowdowns in some cases, as syncs are not free and systems under heavy load will likely fill the buffer quickly, but it can smooth out usage spikes.
 
-### Recovery from the WAL
+## Recovery
 
-TODO
+The purpose of a WAL is to provide persistence to a system that is otherwise ephemeral. The other half of writing operations down is reading them back when the system is in cold-start after a failure. This read operation is known as "replay", and it literally runs all of the operations in the log against an initially blank EntroQ in-memory system before it can accept new operations.
 
-### WAL Compaction
+Thus, since every record in the WAL fully describes the mutating operation performed on the system, once the log is exhausted, the system will be in the same state (or close, modulo end-of-log corruption or permissive sync settings) as it was in when the system was originally stopped or failed.
 
-TODO
+Reading and performing all operations on the system can take a substantial amount of time. Because they are all serialized, there will be no lock contention, but acquiring and releasing locks is *itself* a somewhat slow process. Because the system is not yet accepting any external operation requests, it is safe to completely disable any mutex acquisition and release during log replay. This can substantially improve performance, at the expense of more complex code paths (a state to disable lock safety everywhere a lock is used).
+
+## Compaction
+
+Even with faster application of replay from the WAL, a long-running system can take a long time to replay all of the operations that have ever happened in its history. Thus, a WAL compaction step might be added to create an "initial snapshot" that contains the full system state before remaining WAL entries are applied.
+
+There are several possible approaches to this, all with their own relative merits. This part of the system is actually one of the most complex. With a working WAL implementation, writing and replay are simple. Making it efficient after the system has run for a long time is less simple. A couple of possibilities present themselves, listed in their own subsections below.
+
+### Compact During Write
+
+One option is to snapshot the system periodically and truncate logs when it is successful. This can work well, but it causes the system to take a (potentially long) break to serialized its entire state to disk. During this time, nothing can progress, since the state of the system needs to stay consistent during the snapshotting process.
+
+It is possible to mitigate this by freezing the in-memory implementation and keeping a separate "in-memory delta" system, and querying both of them for every operation, only making mutating changes to the delta. This works, but is quite complex, easy to get wrong, and its performance is hard to predict and highly dependent on current load and in-memory data size.
+
+Thus, pausing during write is generally preferable from the point of view of ongoing code maintenance, though good testing can mitigate this issue.
+
+### Compact During Replay
+
+Another potential point of compaction is during replay. At this point in the evolution of the system, it is _always safe_ to pause and serialize the current state of the system, as we have control over when it becomes available for external operations. As it is part of initialization, it can be snapshotted before any operations are allowed at all.
+
+This has the benefit of simplicity: the system does not start up until a successful compaction has occurred. The downside is that compaction _only_ occurs at startup, which obviates at least some of the purported benefits of compaction: the intent is for compaction to make startup faster, but it is actually making it slower (at least at first), unless the system stops and restarts relatively frequently.
+
+### Compact In Parallel
+
+Finally, an interesting and potentially useful option is to have a process wake up periodically, load a snapshot into memory, replay a WAL fragment, and reserialize it. This has the downside of requiring a great deal more RAM during compaction events: essentially two copies of the system will exist at once, one in the current state, and one approaching a past state.
+
+After considering the above options, compaction on write is not at all attractive, compaction on replay is highly attractive, and compaction in parallel has potential, but may not be a sensible option if memory is constrained.
+
+Compaction on replay will thus be enabled by default, and compaction in parallel will be an option provided to users with documented caveats on RAM requirments being spiky for such a system.

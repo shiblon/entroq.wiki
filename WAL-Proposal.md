@@ -1,6 +1,6 @@
 # WAL Proposal for In-Memory Implementation
 
-The in-memory implementation of EntroQ is extremely fast, even though it relies on whole-system locks to manage tasks. Tasks are easily found in memory, and queues are each given their own heap structure, making true multi-user parallel access unnecessary for any reasonable application. Indeed, Google's original Task Master (Workflow System) on which this idea is based (from the SRE Book) is single-threaded.
+The in-memory implementation of EntroQ is extremely fast, even though it relies on whole-system locks to manage tasks. Tasks are easily found in memory, and queues are each given their own heap structure, making true multi-user parallel access unnecessary for any reasonable application. Indeed, Google's original Task Master (Workflow System) on which this idea is based (from the SRE Book) is a single-threaded singleton and still handles a great deal of load.
 
 What is lacking in the in-memory implementation is persistence: it is truly, completely ephemeral. To get persistence behavior in early 2021, you currently have to use the PostgreSQL backend implementation. That implementation is fairly performant, but not everyone wants to manage a PostgreSQL instance.
 
@@ -31,7 +31,9 @@ Assuming a simple COBS log writer/reader implementation is created for this purp
 
 ### WAL Entry Format
 
-There is already a protocol buffer definition that describes a `Claim` or `Modify` operation, and this can be reused as the format for the WAL entries. That is convenient, but not likely to be very performant: protocol buffer creation and serialization is not known for being fast. Alternatively, the `entroq.Modification` struct could be an interesting candidate, using [`encoding/gob`](https://pkg.go.dev/encoding/gob) to do serialization. This is the approach assumed here. What remains is a way of signaling that a record is a claim or a modification, but this can easily encoded into a prefix byte.
+There is already a protocol buffer definition that describes a `Claim` or `Modify` operation, and this can be reused as the format for the WAL entries. That is convenient and makes it easy to handle different structures over time while retaining backward compatibility with existing logs. Protocol buffer deserialization is not incredibly fast, but it is likely to be good enough for our purposes. Using the existing `ModifyRequest` message should be sufficient as a storage format for each change in the log.
+
+Since all that must be stored is the _change_ to a task, a `Claim` is merely a more complete modification, as the log doesn't care about subtle issues like atomicity in claim behavior, merely in what was successfully changed. In this case, the arrival time, version, modify time, claim count, and claimant are altered. Every change stored in the log implies a version increment (the existing version is the pre-change value, and that is stored in the log).
 
 ### WAL Write Strategy
 
@@ -75,10 +77,10 @@ Finally, an interesting and potentially useful option is to have a process wake 
 
 ### Compaction Implementation
 
-Note that no matter when compaction happens, the implementation will be similar: actual task data will need to be serialized to disk. This dump is quite simple, it is another WAL-formatted structure that simply contains all tasks (which contain information about their own queues, IDs, versions, etc.) serialized using the gob format for speed and simplicity.
+Note that no matter when compaction happens, the implementation will be similar: actual task data will need to be serialized to disk. This dump is quite simple, it is another WAL-formatted structure that simply contains all tasks (which contain information about their own queues, IDs, versions, etc.) serialized using the `Task` proto message.
 
 A special kind of replay will be implemented, where unlocked task insertion is permitted without automatic IDs, versions, or any other resets, from the snapshot.
 
 As for when compaction happens, after considering the above options, compaction on write is not at all attractive, compaction on replay is highly attractive, and compaction in parallel has potential, but may not be a sensible option if memory is constrained.
 
-Compaction on replay will thus be enabled by default, and compaction in parallel will be an option provided to users with documented caveats on RAM requirments being spiky for such a system.
+Compaction on replay will thus be enabled by default, and compaction in parallel will be an option provided to users with documented caveats on RAM requirements being spiky for such a system.

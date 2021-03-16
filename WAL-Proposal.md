@@ -25,7 +25,7 @@ An important technique for ensuring that corruption in a log can be detected and
 
 Essentially, a COBS strategy picks a byte as a separator, then encodes the data to avoid that byte. This isn't quite the same as simply "escaping" a certain byte, though. See the article for details. It _is_ simple to implement, however, and it has some lovely properties, so we make use of it in this proposal.
 
-Note that an implementation of a word-stuffed WAL (just the essentials, including checksums and ordinals) can be found in the [entrogo.com/stuffedio](pkg.go.dev/entrogo.com/stuffedio) package. Its source is at [github.com/shiblon/stuffedio](https://github.com/shiblon/stuffedio).
+Note that an implementation of a word-stuffed WAL (just the essentials, including checksums and ordinals) can be found in the [entrogo.com/stuffedio](https://pkg.go.dev/entrogo.com/stuffedio) package. Its source is at [github.com/shiblon/stuffedio](https://github.com/shiblon/stuffedio).
 
 ## In-Use Logging
 

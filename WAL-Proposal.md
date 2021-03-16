@@ -25,6 +25,8 @@ An important technique for ensuring that corruption in a log can be detected and
 
 Essentially, a COBS strategy picks a byte as a separator, then encodes the data to avoid that byte. This isn't quite the same as simply "escaping" a certain byte, though. See the article for details. It _is_ simple to implement, however, and it has some lovely properties, so we make use of it in this proposal.
 
+Note that an implementation of a word-stuffed WAL (just the essentials, including checksums and ordinals) can be found in the [entrogo.com/stuffedio](pkg.go.dev/entrogo.com/stuffedio) package. Its source is at [github.com/shiblon/stuffedio](https://github.com/shiblon/stuffedio).
+
 ## In-Use Logging
 
 Assuming a simple COBS log writer/reader implementation is created for this purpose, we have a self-synchronizing log at our disposal. With this at the ready, every mutating operation in EntroQ can then be written to this log as it is also performed in memory. Mutating operations include claims, deletions, insertions, and changes. As a reminder, claims are mutating because they set the ETA, update the claim count, and increment a task's version. This last part, the version increment, is the most critical, as it ensures that other lagging claimants cannot commit changes to a task that has been reassigned. Essentially, anything that increments a task's version number is considered a mutating operation. Plain reads are not mutating, though mutating operations that include dependencies (which do not mutate, but do depend on task ID/version pairs _existing_) will include that dependency information in the log: it is an essential part of whether a transaction succeeds.

@@ -6,7 +6,7 @@ The EntroQ in-memory implementation was originally written (as of early 2021) as
 
 The current implementation uses a single mutex to lock the entire set of queues simultaneously before allowing any work (or reads!) to occur. This means that potentially computationally intense operations like `QueueStats` can cause all dependent systems to pause, like a bad GC implementation would.
 
-This proposal outlines a two-layered storage plan for the in-memory implementation, reminiscent of but improving upon the way that its [TaskStore](https://github.com/shiblon/taskstore) implementation functions. A two-layered approach can allow long-running stats operations to block for only a very short period of time, can allow for system-controlled full snapshots while other actions continue happening, and is generally a nicer system to use.
+This proposal outlines a two-layered storage plan for the in-memory implementation, reminiscent of but improving upon the way that its [TaskStore](https://github.com/shiblon/taskstore) predecessor implementation functions. A two-layered approach can allow long-running stats operations to block for only a very short period of time, can allow for system-controlled full snapshots while other actions continue happening, and is generally a nicer system to use.
 
 It is not a nicer system to reason about, however. We outline the basic strategy here, and believe that the efficiency and flexibility gains outweigh any concerns about simplicity.
 

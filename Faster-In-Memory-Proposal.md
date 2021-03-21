@@ -12,7 +12,11 @@ It is not a nicer system to reason about, however. We outline the basic strategy
 
 ## Current Implementation
 
-Currently, the EntroQ in-memory implementation (March 2021) keeps track of two maps: a map of queue name to task heap, and a map of task ID to task. These facilitate the major operations that require fast access, and act as indices.
+Currently, the EntroQ in-memory implementation (March 2021) keeps track of two maps or indexes:
+- a map of queue name -> task heap, and
+- a map of task ID -> task.
+
+These facilitate the major operations that require fast access, and act as indices.
 
 - Task Queue Index: The queue-keyed task heaps are partially ordered on `AT` (arrival time) so that tasks that are ready to be `Claim`ed can be found and randomly (with bias toward older arrival times) returned.
 - Task ID Index: The id-keyed task map allows tasks to be found by ID, facilitating all modification and dump operations for a given task by ID. Modifications operate on IDs, and are more common even than claims, which operate on queues. Modification does not need to quickly find tasks of a certain arrival time, only tasks by ID.

@@ -12,7 +12,7 @@ It is not a nicer system to reason about, however. We outline the basic strategy
 
 ## Current Implementation
 
-Currently, the EntroQ in-memory implementation (March 2021) keeps track of two maps or indexes:
+Currently, the EntroQ in-memory implementation (March 2021) keeps track of two maps, treated (and locked) as a single data structure:
 - a map of queue name -> task heap, and
 - a map of task ID -> task.
 

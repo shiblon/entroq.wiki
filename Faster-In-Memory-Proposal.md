@@ -89,3 +89,6 @@ This allows some computationally intense operations to be safe (locking Scratch)
 
 Because we use an `Rlock` in this case, multiple `Tasks` or `QueueStats` operations can be safely done in parallel. Because Depletion uses `Lock`, it prevents stats from being collected, but it does so for a shorter time: depletion should be run frequently, and should have a small set of things to worry about, so it should finish quickly.
 
+#### Snapshot
+
+While WAL snapshotting is planned to happen purely on disk, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.

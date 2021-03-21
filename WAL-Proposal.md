@@ -1,5 +1,7 @@
 # Write-Ahead Log Proposal for the In-Memory Implementation
 
+Status: implementation moved to package [stuffedio](https://pkg.go.dev/entrogo.com/stuffedio).
+
 The in-memory implementation of EntroQ is extremely fast, even though it relies on whole-system locks to manage tasks. Tasks are easily found in memory, and queues are each given their own heap structure, making true multi-user parallel access unnecessary for any reasonable application. Indeed, Google's original Task Master (Workflow System) on which this idea is based (from the SRE Book) is a single-threaded singleton and still handles a great deal of load.
 
 What is lacking in the in-memory implementation is persistence: it is truly, completely ephemeral. To get persistence behavior in early 2021, you currently have to use the PostgreSQL backend implementation. That implementation is fairly performant, but not everyone wants to manage a PostgreSQL instance.

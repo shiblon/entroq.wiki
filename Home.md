@@ -1,7 +1,7 @@
 EntroQ design proposals:
 
 
-- [[Faster In-Memory Proposal]]
+- [[Faster Memory Backend Proposal]]
 - [[Claim Pattern Proposal]]
 - [[WAL Proposal]]
 - [[RBAC Proposal]] (implemented)

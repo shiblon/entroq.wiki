@@ -21,9 +21,7 @@ These facilitate the major operations that require fast access, and act as indic
 - Task Queue Index: The queue-keyed task heaps are partially ordered on `AT` (arrival time) so that tasks that are ready to be `Claim`ed can be found and randomly (with bias toward older arrival times) returned.
 - Task ID Index: The id-keyed task map allows tasks to be found by ID, facilitating all modification and dump operations for a given task by ID. Modifications operate on IDs, and are more common even than claims, which operate on queues. Modification does not need to quickly find tasks of a certain arrival time, only tasks by ID.
 
-Together these are called the `Task Structure`, which comprises both index strategies in a single task store.
-
-When doing any operation on any queue or task, both structures are locked under the same mutex, avoiding race conditions entirely.
+When doing any operation on any queue or task, both structures are locked under the same mutex for the duration of the operation, avoiding race conditions entirely.
 
 Computing statistics over any queue, however, can stop all work in its tracks: statistic-gathering also locks the entire structure.
 
@@ -32,13 +30,13 @@ Computing statistics over any queue, however, can stop all work in its tracks: s
 The proposed implementation has two such systems:
 
 - Read-Only: a read-only Task Structure, and
-- Scratch: a read-writeable Task Structure with an added "deleted tasks" set.
+- Scratch: a read-write Task Structure that also explicitly tracks task deletion.
 
 The proposed implementation also uses two `RWLock` instances, one for each of Read-Only and Scratch. The basic operations and how they work are listed below, but first we outline why this double-structure is considered in the first place.
 
 ### Scratch
 
-The Scratch system functions identically to the current EntroQ implementation, with the addition of a "deleted tasks" tombstone set: every time a task ID is deleted, that ID is added to this set. We will see why below.
+The Scratch system functions identically to the current EntroQ implementation, with the addition of a "deleted tasks" set: every time a task ID is deleted, that ID is added to the deletion set as a tombstone. We will see why below.
 
 ### Read-Only
 
@@ -66,7 +64,7 @@ While this may seem a bit strict, it works fine in our situation, and makes sens
 - Do depletion as described above
 - Unlock Scratch, Unlock Read-Only
 
-Read-Only is locked first to avoid blocking operations that _always_ need to operate on scratch, which are user-critical operations such as `Claim` and `Modify`. Since nothing will be done to Read-Only unless both locks are acquired, any operation that requires access to either Read-Only or Scratch is safe to operate so long as it first acquires a lock on Scratch.
+Read-Only is locked first to avoid blocking operations that _always_ need to operate on scratch, which are user-critical operations such as `Claim` and `Modify`. Since nothing will be done to Read-Only unless both locks are acquired, any operation that requires access to either Read-Only or Scratch is safe to operate so long as it first acquires a lock on Scratch. If we were to block first on Read-Only, then long-running read operations that need to block depletion would also block the rest of the system from functioning.
 
 #### Claim
 
@@ -74,12 +72,16 @@ Read-Only is locked first to avoid blocking operations that _always_ need to ope
 - Randomly choose an available task from Scratch and Read-Only, do standard modifications.
 - Unlock Scratch
 
+Note that, because the depletion algorithm must lock both Read-Only and Scratch to do its work, accessing Read-Only without a lock is safe, here. If we were to add an `RLock` call, it could end up blocking on a long-running stats gathering exercise. See below for more information.
+
 #### Modify
 
 - Lock Scratch
 - Determine dependency presence by looking at both Read-Only and Scratch.
 - Modify in Scratch only
 - Unlock Scratch
+
+Note that, because the depletion algorithm must lock both Read-Only and Scratch to do its work, accessing Read-Only without a lock is safe, here. If we were to add an `RLock` call, it could end up blocking on a long-running stats gathering exercise. See below for more information.
 
 #### Tasks and QueueStats
 
@@ -89,10 +91,12 @@ Read-Only is locked first to avoid blocking operations that _always_ need to ope
 - Merge Scratch information with information computed from Read-Only
 - Unlock Read-Only
 
-This allows some computationally intense operations to be safe (locking Scratch) but not hold locks longer than necessary: Read-Only is stable, particularly since a lock is held. The only operation that can manipulate Read-Only is `Deplete`, and that must acquire a lock on Read-Only to do its work.
+Of note regarding the locking strategy here: critical operations like `Claim` and `Modify`, which occupy the core logic of any worker, are blocked for as little time as possible. These potentially long-running read-only operations only lock Scratch for a short time, then unlock it so that the system may continue progressing. After that, the Read-Only space is `RLock`ed, leaving the way open for other readers to do the same in parallel.
 
-Because we use an `Rlock` in this case, multiple `Tasks` or `QueueStats` operations can be safely done in parallel. Because Depletion uses `Lock`, it prevents stats from being collected, but it does so for a shorter time: depletion should be run frequently, and should have a small set of things to worry about, so it should finish quickly.
+Since depletion must also lock both spaces, this effectively blocks depletion from doing its work. Here we rely on the special non-recursive non-starvation behavior of Go's `RWLock` implementation: if a long-running task listing operation holds a read lock on Read-Only, and depletion attempts to run, depletion will block on `Lock`. This means that any other long-running listing operation will also block, and depletion will run as soon as this one is complete.
+
+Read-only operations are of less importance in the system than critical mutating operations, so occasional slow task listings or queue stats should be a reasonable thing to expect. This idea may need to be revisited, however, if users find that task listings are very commonly needed. It is unclear at this time whether an elegant solution exists that is both correct and maintainable. Some waiting may simply be required (as it is, the current proposal is vastly superior to the existing system for in-memory use).
 
 #### Snapshot
 
-While WAL snapshotting is planned to happen purely on disk, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.
+While WAL snapshots are planned to happen in a completely separate, read-only process, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.

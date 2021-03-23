@@ -195,3 +195,9 @@ Furthermore, the notification system in EntroQ only functions when _explicit act
 If tasks were _strictly_ ordered instead of _partially_ ordered, this problem would have an elegant solution: a binary search can find the threshold, and the index in the queue-level task slice produces the desired numbers. Furthermore, an efficient goroutine could keep track of the current position in that slice relative to time, by sliding it up and down as the clock ticks, and that same goroutine could notify when a new task becomes available due to the passage of time.
 
 More will be said on these points in a later proposal.
+
+#### Some Conclusions
+
+Unlike the two-layer proposal, this leaves the existing system intact, but does not have the (potentially useful, but perhaps not useful) side benefit of allowing non-disruptive snapshots to be performed. This is not actually likely to be an issue, as snapshots are better and more safely reasoned about when they are performed in parallel, completely outside of the system itself, using only journal files and previous snapshots. So long as live journals are avoided, snapshotting can be safely done by a second process, similar to systems like `pg_backup`.
+
+The single-layer multiple-locks approach has distinct advantages in simplicity, though there are many more locks in play.

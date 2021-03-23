@@ -8,6 +8,8 @@ The current implementation uses a single mutex to lock the entire set of queues 
 
 This proposal outlines a two-layered storage plan for the in-memory implementation, reminiscent of but improving upon the way that its [TaskStore](https://github.com/shiblon/taskstore) predecessor implementation functions. A two-layered approach can allow long-running stats operations to block for only a very short period of time, can allow for system-controlled full snapshots while other actions continue happening, and is generally a nicer system to use.
 
+As an alternative, a more fine-grained locking scheme is explored that might answer the needs as well as, if not better than, the two-layered approach. Some of the awkwardness due to locking comes down to unpaginated task listings and stats that much touch every task in the store. As such, the approaches outlined here place less emphasis on these issues that have other fixes.
+
 It is not a nicer system to reason about, however. We outline the basic strategy here, and believe that the efficiency and flexibility gains outweigh any concerns about simplicity.
 
 ## Current Implementation
@@ -25,7 +27,7 @@ When doing any operation on any queue or task, both structures are locked under 
 
 Computing statistics over any queue, however, can stop all work in its tracks: statistic-gathering also locks the entire structure.
 
-## Proposed Implementation
+## Proposed 2-Layer Implementation
 
 The proposed implementation has two such systems:
 
@@ -100,3 +102,51 @@ Read-only operations are of less importance in the system than critical mutating
 #### Snapshot
 
 While WAL snapshots are planned to happen in a completely separate, read-only process, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.
+
+## Proposed Fine-Grained Locking Implementation
+
+Another approach worth considering is simply increasing lock granularity across the entire system. The current system uses a single `Mutex` to lock all access to the entire set of queues and tasks, but this turns out to be unnecessary in all but the rarest circumstances. Most uses of EntroQ are by workers that are essentially reading from a single queue and writing to one or two others. Thus, most system uses could, with proper isolation between queues, suffer no contention at all while doing work in parallel.
+
+Recall that the existing system has one heap per queue, and a single index mapping task IDs to entries in these heaps. Also recall that a task of a given ID cannot exist in more than one queue at the same time in a single-layered system: these entries are merely pointers.
+
+With the advent of completion of the [[RBAC Proposal]], every operation in the system must have a queue name attached, even if underlying data structures do not strictly require it. Thus, even for task queries where only IDs are given, we can assume that a queue will also be given. We begin by assuming only operations that have a required queue name, and then proceed to situations where we might reasonably accommodate search for an ID with an unknown queue.
+
+### Queue-Level Locking
+
+The core operations always contain a queue in the request:
+
+- Modify (also requires search by ID)
+- Claim
+- QueueStats
+- Tasks (one ID-only exception for convenience)
+
+Additionally, the most common uses of `Tasks` include a queue, such as listing all tasks in a queue or queue prefix. Less common uses include invocation of command-line utilities that try to make life easier on users by allowing them to only specify an ID *so that a queue may be found* for it. These cases can still be supported, but with a per-queue search in this new regime. We also explore an extremely fine-grained locking possibility that may permit them to be supported with a single ID index, as before, with minimal contention.
+
+#### Claim
+
+We begin with the `Claim` operation, as it is fairly subtle and is the *only* use that requires a heap or other ordered structure on time. In order to claim from a set of queues (multiple are permitted), two things must happen:
+
+- The process must _safely_ obtain a list of matching queues, and
+- The process must safely walk those queues in search of an "arrived" task, with some randomization applied.
+
+A two-level locking scheme seems appropriate in this case:
+
+- Global `RLock` for accessing available queue names, and
+- Multiple individual `Lock`s, one per queue, for walking in search of available tasks.
+
+To manage this procedure safely, the locks would be acquired in this order:
+
+- `RLock` global
+- Find all matching queues
+- Release global `RLock`
+- Sort the matching queues list (avoid dining philosophers).
+- `Lock` each matching queue
+- Walk, finding arrived tasks, pick one
+- Mutate the task (more on this below, as this affects a task pointed to by the ID index!)
+- Release all queue `Lock`s
+
+The global lock is held for only a very short time, microseconds, typically. It only needs to be held long enough to find matching queue names. It is then quickly released, and the system uses a `sync.Map` to obtain locks for each queue (if queues disappear, it is important to be sure that we access their locks atomically, hence the `sync.Map` usage that will allow for a disappearing queue to be detected safely after releasing the global `RLock`).
+
+Any processes that are contending for different queue claim patterns will only overlap during the very short `RLock`, and can otherwise proceed completely in parallel without stepping on one another.
+
+One possible exception to this, which will never happen with non-overlapping claim queues, is the fact that the ID index points to tasks that are being modified through access to the queue heaps. As non-overlapping queues cannot have overlapping task IDs, this is safe. Below is described a mechanism for ensuring this, but it is not be needed for competing claims.

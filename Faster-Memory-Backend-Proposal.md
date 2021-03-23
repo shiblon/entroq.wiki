@@ -138,15 +138,60 @@ To manage this procedure safely, the locks would be acquired in this order:
 
 - `RLock` global
 - Find all matching queues
-- Release global `RLock`
+- `Unlock` global
 - Sort the matching queues list (avoid dining philosophers).
 - `Lock` each matching queue
 - Walk, finding arrived tasks, pick one
 - Mutate the task (more on this below, as this affects a task pointed to by the ID index!)
-- Release all queue `Lock`s
+- `Unlock` all queues
 
 The global lock is held for only a very short time, microseconds, typically. It only needs to be held long enough to find matching queue names. It is then quickly released, and the system uses a `sync.Map` to obtain locks for each queue (if queues disappear, it is important to be sure that we access their locks atomically, hence the `sync.Map` usage that will allow for a disappearing queue to be detected safely after releasing the global `RLock`).
 
 Any processes that are contending for different queue claim patterns will only overlap during the very short `RLock`, and can otherwise proceed completely in parallel without stepping on one another.
 
 One possible exception to this, which will never happen with non-overlapping claim queues, is the fact that the ID index points to tasks that are being modified through access to the queue heaps. As non-overlapping queues cannot have overlapping task IDs, this is safe. Below is described a mechanism for ensuring this, but it is not be needed for competing claims.
+
+#### Modify
+
+The `Modify` operation also has access to queue names in every case that matters. This is especially true with the introduction and implementation of the [[RBAC Proposal]], because operations that could technically be done without a queue before cannot reasonably be done without it now. Thus, the queue name has become, in some ways, an essential part of a task's identity. ID is still unique across the system, but queue and version are still indispensible.
+
+Given that, a similar queue-level locking scheme can be used for `Modify` operations:
+
+- `RLock` global
+- Find all relevant task IDs, get associated queues for them.
+- Sort queues (avoid dining philosophers)
+- Get queue locks lined up using the `sync.Map` containing locks.
+- `Unlock` global
+- `Lock` all relevant queues, including those that are merely depended on (read-only part of `Modify`)
+- Attempt the modification (it should work, we just computed quickly that it would during global lock)
+- `Unlock` all relevant queues.
+
+This plays nicely with `Claim` and other parallel `Modify` tasks. It only holds the global lock for a very short time, long enough to determine whether the operation can be safely performed, then locks only the queues affected while performing the operation. Contention can only occur for a short time while tasks are modified, and only if another `Claim` or `Modify` task is operating on a queue in an overlapping set, which is typically much rarer than "every operation".
+
+#### Queue Stats
+
+Queue stats are a little bit tricky in the current implementation because certain statistics are gathered that require full access to all tasks. For example, finding the number of "claimed" tasks involves not just "which tasks have ever been claimed", which would be an easy table update on a `Claim` operation, but it involves finding which tasks are _currently not available_, which necessitates comparing them against the current time.
+
+Unless we employ a process by which tasks are moved from "not-ready" to "ready" during specific time intervals, which could represent a significant CPU load on a system that otherwise doesn't need it, calculating time-relevant statistics is non-trivial and requires touching every task in a queue.
+
+We propose to ignore that for now, continuing along the current course of keeping queue statistics simple but inefficient, and having stat-gathering operations for certain queues require a queue-level `RLock`. This will, unfortunately, block other more essential system processes, so another proposal will be put in place for improving in-memory statistics behavior in the face of system locks. A short preview of that idea is given at the end of this part of the proposal.
+
+Meanwhile, the process for obtaining queue statistics is the same as for `Claim` and `Modify`: obtain a global `RLock`, assemble relevant queue names and queue locks, unlock the global lock, lock relevant queue locks in a predictable order, compute stats, and unlock.
+
+One of the most critically important statistics for a queue, one that is used in actual pipeline logic, is whether the queue is empty, or whether there are any tasks that have never been claimed inside of it. These can be easily updated during modifying operations, and can thus be reported with minimal or no contention at all. It may be worth considering making these tests first class citizens, not tied to the larger `QueueStats` operation.
+
+#### Task Listing
+
+The `Tasks` operation is similar to `QueueStats` and works in essentially the same way. We do want to make this operation faster, but the proper way to do so is to introduce first-class pagination into the system. Listing tasks in a queue is not a transactional operation, but a convenience. It is built into the system semantics that queue listings can never be assumed up to date. If a task is desired in a safe way from a queue, it must be `Claim`ed. Its presence in a listing is not strong enough evidence to take action on, only to use for informational purposes.
+
+#### Claim Notification and Stats Improvement Preview
+
+Both improvement of time-based stats collection and improvement of claim availability notification can be facilitated by using a different queue-based data structure for holding tasks.
+
+The current structure is a heap, which allows for efficient insertion, deletion, and finding of tasks that are partially ordered based on arrival time: the oldest available tasks are at or close to the top of the heap. This data structure is nice for `Claim`, but terrible queue statistics that need to know how many tasks are on one side of a time threshold.
+
+Furthermore, the notification system in EntroQ only functions when _explicit action_ is taken, like inserting a task into a queue. When that happens, the system is suitably notified, and subscribers can receive that notification to claim the now-existing task. But, if a task is inserted with an arrival time in the future, no notification fires when that future time is reached.
+
+If tasks were _strictly_ ordered instead of _partially_ ordered, this problem would have an elegant solution: a binary search can find the threshold, and the index in the queue-level task slice produces the desired numbers. Furthermore, an efficient goroutine could keep track of the current position in that slice relative to time, by sliding it up and down as the clock ticks, and that same goroutine could notify when a new task becomes available due to the passage of time.
+
+More will be said on these points in a later proposal.

@@ -184,6 +184,8 @@ One of the most critically important statistics for a queue, one that is used in
 
 The `Tasks` operation is similar to `QueueStats` and works in essentially the same way. We do want to make this operation faster, but the proper way to do so is to introduce first-class pagination into the system. Listing tasks in a queue is not a transactional operation, but a convenience. It is built into the system semantics that queue listings can never be assumed up to date. If a task is desired in a safe way from a queue, it must be `Claim`ed. Its presence in a listing is not strong enough evidence to take action on, only to use for informational purposes.
 
+TODO: talk about pagination strategies, see if there is a unifying principle for opaque tokens, and mention that this allows us to hold short-lived locks on single queues without blocking important operations, and without dealing with append-only strategies that rely on a special depletion process.
+
 #### Claim Notification and Stats Improvement Preview
 
 Both improvement of time-based stats collection and improvement of claim availability notification can be facilitated by using a different queue-based data structure for holding tasks.

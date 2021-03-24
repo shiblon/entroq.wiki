@@ -103,103 +103,31 @@ Read-only operations are of less importance in the system than critical mutating
 
 While WAL snapshots are planned to happen in a completely separate, read-only process, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.
 
-## Proposed Fine-Grained Locking Implementation
+### Possible Solution: involving finer-grained locks
 
-Another approach worth considering is simply increasing lock granularity across the entire system. The current system uses a single `Mutex` to lock all access to the entire set of queues and tasks, but this turns out to be unnecessary in all but the rarest circumstances. Most uses of EntroQ are by workers that are essentially reading from a single queue and writing to one or two others. Thus, most system uses could, with proper isolation between queues, suffer no contention at all while doing work in parallel.
+A proposal was considered using finer-grained queue-level locks, but this was ultimately abandoned due to being overly complex. The critical operations of `Claim` and `Modify` are _short operations_. They either fail or succeed very quickly, and thus a global lock is not a burden and would be required for manipulating the "by ID" task index in any case.
 
-Recall that the existing system has one heap per queue, and a single index mapping task IDs to entries in these heaps. Also recall that a task of a given ID cannot exist in more than one queue at the same time in a single-layered system: these entries are merely pointers.
+The true solution to the locking problem is to avoid having long-running accesses in the first place. The breakdown is as follows:
 
-With the advent of completion of the [[RBAC Proposal]], every operation in the system must have a queue name attached, even if underlying data structures do not strictly require it. Thus, even for task queries where only IDs are given, we can assume that a queue will also be given. We begin by assuming only operations that have a required queue name, and then proceed to situations where we might reasonably accommodate search for an ID with an unknown queue.
+- `Claim`: critical, short
+- `Modify`: critical, short
+- `Tasks`: less important, possibly quite long (touches every task in a queue)
+- `QueueStats`: important, not critical, often quite long (touches every task in the system)
 
-### Queue-Level Locking
+In order to reduce the length of held locks on sub-critical read-only operations like queue stats and task listings, there are two separate implementation concerns: pagination and stats caching.
 
-The core operations always contain a queue in the request:
+Stats caching can be accomplished quite easily for many stats by keeping yet another in-memory structure that contains current statistics, but unfortunately this kind of caching will not help with time-related stats like `Claimed` and `Available`. Those stats must *count all tasks over a certain time threshold*, and the existing implementation does not facilitate that in any way. It uses a _partial ordering_ over time, which is insufficient for this case.
 
-- Modify (also requires search by ID)
-- Claim
-- QueueStats
-- Tasks (one ID-only exception for convenience)
+Pagination would _also_ require more than a partial ordering of tasks per queue, since without a proper ordering, there is no way to resume after locks have been released. Note that pagination can also help with naive implementations of queue stats: stats can be collected in short bursts over a queue rather than over a single full run with a long lock held. This reduces stats accuracy, but stats and task listings are only eventually consistent anyway.
 
-Additionally, the most common uses of `Tasks` include a queue, such as listing all tasks in a queue or queue prefix. Less common uses include invocation of command-line utilities that try to make life easier on users by allowing them to only specify an ID *so that a queue may be found* for it. These cases can still be supported, but with a per-queue search in this new regime. We also explore an extremely fine-grained locking possibility that may permit them to be supported with a single ID index, as before, with minimal contention.
+Note that, with a true strict ordering of tasks by time, we can also improve claim notifications. The current system only notifies would-be claimants when a task is *inserted*, not when a task *becomes available due to the passage of time*. Having a strict ordering on time would allow for efficient discovery of the proper "now location" in a list of tasks for a queue, and that could be updated on a relatively short interval, like every second, without significant risk to underlying processes or significant CPU burden. With such a marker, time-based statistics become a simple calculation involving marker location and queue length. Also, as the marker moves forward past tasks, those tasks are now available and can be notified on immediately.
 
-#### Claim
+Facilitating a strict ordering is the subject of another proposal, and will likely involve an optimized B-Tree implementation in memory.
 
-We begin with the `Claim` operation, as it is fairly subtle and is the *only* use that requires a heap or other ordered structure on time. In order to claim from a set of queues (multiple are permitted), two things must happen:
+## Conclusions
 
-- The process must _safely_ obtain a list of matching queues, and
-- The process must safely walk those queues in search of an "arrived" task, with some randomization applied.
+This proposal is likely not worth the time. The two-layer approach is complex and doesn't seem to buy much of importance. In the process of writing the proposal, it became evident that the primary weakness of the in-memory implementation, a weakness not shared by the Postgres implementation, is the lack of a total ordering over arrival times. With a total ordering, pagination can be used for long task listings, and statistics on time can be computed with a couple of additions.
 
-A two-level locking scheme seems appropriate in this case:
+Creating a totally ordered in-memory structure that is amenable to constant movement is not trivial, but it is well understood. A B-Tree implementation with a relatively large branching factor can be made to work quite nicely for this case, provided that it allows neighbors to have equal timestamps.
 
-- Global `RLock` for accessing available queue names, and
-- Multiple individual `Lock`s, one per queue, for walking in search of available tasks.
-
-To manage this procedure safely, the locks would be acquired in this order:
-
-- `RLock` global
-- Find all matching queues
-- `Unlock` global
-- Sort the matching queues list (avoid dining philosophers).
-- `Lock` each matching queue
-- Walk, finding arrived tasks, pick one
-- Mutate the task (more on this below, as this affects a task pointed to by the ID index!)
-- `Unlock` all queues
-
-The global lock is held for only a very short time, microseconds, typically. It only needs to be held long enough to find matching queue names. It is then quickly released, and the system uses a `sync.Map` to obtain locks for each queue (if queues disappear, it is important to be sure that we access their locks atomically, hence the `sync.Map` usage that will allow for a disappearing queue to be detected safely after releasing the global `RLock`).
-
-Any processes that are contending for different queue claim patterns will only overlap during the very short `RLock`, and can otherwise proceed completely in parallel without stepping on one another.
-
-One possible exception to this, which will never happen with non-overlapping claim queues, is the fact that the ID index points to tasks that are being modified through access to the queue heaps. As non-overlapping queues cannot have overlapping task IDs, this is safe. Below is described a mechanism for ensuring this, but it is not be needed for competing claims.
-
-#### Modify
-
-The `Modify` operation also has access to queue names in every case that matters. This is especially true with the introduction and implementation of the [[RBAC Proposal]], because operations that could technically be done without a queue before cannot reasonably be done without it now. Thus, the queue name has become, in some ways, an essential part of a task's identity. ID is still unique across the system, but queue and version are still indispensible.
-
-Given that, a similar queue-level locking scheme can be used for `Modify` operations:
-
-- `RLock` global
-- Find all relevant task IDs, get associated queues for them.
-- Sort queues (avoid dining philosophers)
-- Get queue locks lined up using the `sync.Map` containing locks.
-- `Unlock` global
-- `Lock` all relevant queues, including those that are merely depended on (read-only part of `Modify`)
-- Attempt the modification (it should work, we just computed quickly that it would during global lock)
-- `Unlock` all relevant queues.
-
-This plays nicely with `Claim` and other parallel `Modify` tasks. It only holds the global lock for a very short time, long enough to determine whether the operation can be safely performed, then locks only the queues affected while performing the operation. Contention can only occur for a short time while tasks are modified, and only if another `Claim` or `Modify` task is operating on a queue in an overlapping set, which is typically much rarer than "every operation".
-
-#### Queue Stats
-
-Queue stats are a little bit tricky in the current implementation because certain statistics are gathered that require full access to all tasks. For example, finding the number of "claimed" tasks involves not just "which tasks have ever been claimed", which would be an easy table update on a `Claim` operation, but it involves finding which tasks are _currently not available_, which necessitates comparing them against the current time.
-
-Unless we employ a process by which tasks are moved from "not-ready" to "ready" during specific time intervals, which could represent a significant CPU load on a system that otherwise doesn't need it, calculating time-relevant statistics is non-trivial and requires touching every task in a queue.
-
-We propose to ignore that for now, continuing along the current course of keeping queue statistics simple but inefficient, and having stat-gathering operations for certain queues require a queue-level `RLock`. This will, unfortunately, block other more essential system processes, so another proposal will be put in place for improving in-memory statistics behavior in the face of system locks. A short preview of that idea is given at the end of this part of the proposal.
-
-Meanwhile, the process for obtaining queue statistics is the same as for `Claim` and `Modify`: obtain a global `RLock`, assemble relevant queue names and queue locks, unlock the global lock, lock relevant queue locks in a predictable order, compute stats, and unlock.
-
-One of the most critically important statistics for a queue, one that is used in actual pipeline logic, is whether the queue is empty, or whether there are any tasks that have never been claimed inside of it. These can be easily updated during modifying operations, and can thus be reported with minimal or no contention at all. It may be worth considering making these tests first class citizens, not tied to the larger `QueueStats` operation.
-
-#### Task Listing
-
-The `Tasks` operation is similar to `QueueStats` and works in essentially the same way. We do want to make this operation faster, but the proper way to do so is to introduce first-class pagination into the system. Listing tasks in a queue is not a transactional operation, but a convenience. It is built into the system semantics that queue listings can never be assumed up to date. If a task is desired in a safe way from a queue, it must be `Claim`ed. Its presence in a listing is not strong enough evidence to take action on, only to use for informational purposes.
-
-TODO: talk about pagination strategies, see if there is a unifying principle for opaque tokens, and mention that this allows us to hold short-lived locks on single queues without blocking important operations, and without dealing with append-only strategies that rely on a special depletion process.
-
-#### Claim Notification and Stats Improvement Preview
-
-Both improvement of time-based stats collection and improvement of claim availability notification can be facilitated by using a different queue-based data structure for holding tasks.
-
-The current structure is a heap, which allows for efficient insertion, deletion, and finding of tasks that are partially ordered based on arrival time: the oldest available tasks are at or close to the top of the heap. This data structure is nice for `Claim`, but terrible queue statistics that need to know how many tasks are on one side of a time threshold.
-
-Furthermore, the notification system in EntroQ only functions when _explicit action_ is taken, like inserting a task into a queue. When that happens, the system is suitably notified, and subscribers can receive that notification to claim the now-existing task. But, if a task is inserted with an arrival time in the future, no notification fires when that future time is reached.
-
-If tasks were _strictly_ ordered instead of _partially_ ordered, this problem would have an elegant solution: a binary search can find the threshold, and the index in the queue-level task slice produces the desired numbers. Furthermore, an efficient goroutine could keep track of the current position in that slice relative to time, by sliding it up and down as the clock ticks, and that same goroutine could notify when a new task becomes available due to the passage of time.
-
-More will be said on these points in a later proposal.
-
-#### Some Conclusions
-
-Unlike the two-layer proposal, this leaves the existing system intact, but does not have the (potentially useful, but perhaps not useful) side benefit of allowing non-disruptive snapshots to be performed. This is not actually likely to be an issue, as snapshots are better and more safely reasoned about when they are performed in parallel, completely outside of the system itself, using only journal files and previous snapshots. So long as live journals are avoided, snapshotting can be safely done by a second process, similar to systems like `pg_backup`.
-
-The single-layer multiple-locks approach has distinct advantages in simplicity, though there are many more locks in play.
+The [BTree Package](https://pkg.go.dev/github.com/google/btree) from Google's github looks like it may be perfectly adequate, provided that `Item.Less` is implemented to always return a total ordering. This can be accomplished by a secondary test on ID strings if timestamps are equivalent between tasks, allowing more than one task with the same timestamp to be stored.

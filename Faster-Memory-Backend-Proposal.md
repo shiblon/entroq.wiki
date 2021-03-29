@@ -1,6 +1,6 @@
 # Faster In-Memory Proposal
 
-UPDATE: This is implemented in pull request
+UPDATE: This is implemented in pull request https://github.com/shiblon/entroq/pull/27
 
 The EntroQ in-memory implementation was originally written (as of early 2021) as a quick-and-dirty approach to allow for testing and development. This has turned out very well thus far, but with the proposed introduction of a write-ahead-log ([[WAL Proposal]]), it may end up being simpler to deploy than any database-backed version, and thus is expected to become, over time, the default production implementation.
 

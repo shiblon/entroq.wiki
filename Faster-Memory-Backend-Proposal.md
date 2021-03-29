@@ -1,16 +1,14 @@
 # Faster In-Memory Proposal
 
+UPDATE: This is implemented in pull request
+
 The EntroQ in-memory implementation was originally written (as of early 2021) as a quick-and-dirty approach to allow for testing and development. This has turned out very well thus far, but with the proposed introduction of a write-ahead-log ([[WAL Proposal]]), it may end up being simpler to deploy than any database-backed version, and thus is expected to become, over time, the default production implementation.
 
 ## Challenges
 
 The current implementation uses a single mutex to lock the entire set of queues simultaneously before allowing any work (or reads!) to occur. This means that potentially computationally intense operations like `QueueStats` can cause all dependent systems to pause, like a bad GC implementation would.
 
-This proposal outlines a two-layered storage plan for the in-memory implementation, reminiscent of but improving upon the way that its [TaskStore](https://github.com/shiblon/taskstore) predecessor implementation functions. A two-layered approach can allow long-running stats operations to block for only a very short period of time, can allow for system-controlled full snapshots while other actions continue happening, and is generally a nicer system to use.
-
-As an alternative, a more fine-grained locking scheme is explored that might answer the needs as well as, if not better than, the two-layered approach. Some of the awkwardness due to locking comes down to unpaginated task listings and stats that much touch every task in the store. As such, the approaches outlined here place less emphasis on these issues that have other fixes.
-
-It is not a nicer system to reason about, however. We outline the basic strategy here, and believe that the efficiency and flexibility gains outweigh any concerns about simplicity.
+This proposal outlines a better locking plan for the in-memory implementation that can allow for long-running task listing and queue stats calculations without disrupting normal operation (or other long-running processes).
 
 ## Current Implementation
 
@@ -27,7 +25,70 @@ When doing any operation on any queue or task, both structures are locked under 
 
 Computing statistics over any queue, however, can stop all work in its tracks: statistic-gathering also locks the entire structure.
 
-## Proposed 2-Layer Implementation
+## Proposed Fine-Grained Locking Implementation
+
+The real issue with the current implementation is that touching *anything* requires *everything* to be locked. We can do better than this with a more intelligent data structure.
+
+Using a `sync.Map`, for example, allows one goroutine to iterate over the entire map without taking a global lock while another writes to and otherwise manipulates that map. This is perfect for situations where readers do not need immediate consistency, only eventual consistency. That is the case for the `Tasks` and `QueueStats` operations: these are advisory operations only, and do not have any impact on the correctness of the system itself. They should be eventually consistent, and certainly within a given sphere of interest (e.g., a task is inserted into a queue, and that task should be noticed in the task listing immediately, if nothing else is around to delete it).
+
+The strategy is basically two-fold:
+
+- For read-only advisory operations like `Tasks` and `QueueStats`, simply iterate over the appropriate `sync.Map` for the queues in question, do not take a lock except to very briefly find out whether those queues exist and to get access to the appropriate map.
+- For critical mutating operations like `Claim` and `Modify`, briefly take a global lock to enumerate all queue-related structures for the operation, release it, then take all queue-specific locks as needed and rely on those to block others from mucking around with your relevant tasks.
+
+Thus, the granularity goes from "system-level" to "queue-level" for almost all operations in this regime, and even a held queue lock will not stop a potentially long-running advisory process from proceeding without affecting other parts of the system (except briefly when identical tasks are simultaneously touched). In other words, not only are we reasoning about the system locks at the queue level, we are _getting a bonus task-level lock_ because of the use of `sync.Map` to hold actual task data.
+
+The new data structure looks like this:
+
+- Queue Tasks: map[string]*sync.Map <- maps queue names onto fine-grained lock structure for each task.
+- ID->Queue: map[uuid.UUID]string <- maps all system task IDs into the queues in which they reside. Usually not needed, used for search.
+- Queue Heaps: map[string]heap <- maps queue names onto a structure suitable for quickly accessing claimable task information.
+- Queue Locks: map[string]lock <- maps queue names onto locks that can be used for each queue.
+
+With these in place, the system can be built in such a way as to ensure that any global locks are held only for the briefest of moments, and most of the time only queue-level locks are held. Only mutating operations will block at the queue level (important because they may affect multiple tasks across multiple queues), and reading operations will block at the task level when mutating operations are busy manipulating a single task.
+
+The task data, the thing we think of as the "real task", is located in the `sync.Map` under each queue name. Everything else is an index of some kind: a mapping from ID to queue name, a heap of IDs and `At` times, and a set of locks that know the name of their own queue.
+
+### Tasks and QueueStats
+
+The strategy for non-critical advisory read operations is as follows:
+
+- Brief system lock, while you
+- Find out what `sync.Map`s you need to get at relevant tasks.
+- Then range over those maps without holding any explicit locks at all.
+
+### Claim
+
+The strategy for `Claim` is to do the following:
+
+- Briefly hold the system lock
+- Obtain all relevant (matching) queue locks for the query.
+- Release system lock
+- Shuffle queue locks
+- In turn, lock each queue and look for claimable tasks until one is found.
+
+Only one queue lock is held at a time, and there is a moment between finding those locks and using those locks where no locks are held at all. This is safe because all mutating operations on tasks are done with the lock held that belongs to that task's queue. Other mutating operations must also hold the relevant queue lock to touch or even read one of these tasks.
+
+Furthermore, there are indices at the system level that might need to be adjusted while queue locks are held. To avoid the Dining Philosophers problem, we release the global lock, then take a queue lock, and can _then_ take the global lock again, overlapping with the queue lock. If all modifications do things in this order, then the problem is avoided: the global lock can only be briefly held if relevant queue locks are also already held.
+
+### Modify
+
+The strategy for the much more complex `Modify` operation is as follows, and mirrors parts of the `Claim` operation above:
+
+- Briefly hold system lock
+- Obtain all relevant queue locks
+- Also obtain all queue-level structures, where appropriate, especially that containing all complete task data (the `sync.Map`).
+- Release the system lock
+- Obtain all queue locks in name-sorted order (avoid dining philosophers). All locks are now held simultaneously.
+- Determine whether the modification can proceed in the usual way (get tasks, do computations on them)
+- Perform the modification if no dependency error is triggered, briefly holding the system lock to update indices as needed. See above for why this is safe to do once queue locks are held.
+- Release all queue locks.
+
+You may notice that this allows claims and modifications to proceed completely in parallel with minimal contention, provided that there is no queue overlap between the processes. Furthermore, this process can be occurring while a parallel read (`QueueStats` or `Tasks`) is ongoing, without disrupting those and without generating a critical data race: read operations hold no locks at all, only mutating operations hold locks for the duration of their work.
+
+This approach is somewhat complex, but it does work, and it provides a layer of protection against DOSing the system with long-running read requests for full queues. Since queue statistics are important for proper system monitoring, it is critical that these not be a bottleneck for system functionality, and this regime allows them to be computed even if they must touch every task in the system for each monitoring output.
+
+## (Deprecated, Rejected) Proposed 2-Layer Implementation
 
 The proposed implementation has two such systems:
 
@@ -103,22 +164,7 @@ Read-only operations are of less importance in the system than critical mutating
 
 While WAL snapshots are planned to happen in a completely separate, read-only process, this implementation provides some interesting possibilities for cooperative snapshots. It is trivial, for example, to provide a `Snapshot` operation that walks through every task in the system in much the same way that `QueueStats` does (which has to compute information based on the current time, and thus must touch all tasks, at least for now). Each task walked can be output to a file, and this can be done safely, without long disturbance of system functionality: it only needs to hold the Scratch lock long enough to get the smaller space metadata committed to memory, and then can unlock it and proceed with the Read-Only walk.
 
-### Possible Solution: involving finer-grained locks
-
-A proposal was considered using finer-grained queue-level locks, but this was ultimately abandoned due to being overly complex. The critical operations of `Claim` and `Modify` are _short operations_. They either fail or succeed very quickly, and thus a global lock is not a burden and would be required for manipulating the "by ID" task index in any case.
-
-The true solution to the locking problem is to avoid having long-running accesses in the first place. The breakdown is as follows:
-
-- `Claim`: critical, short
-- `Modify`: critical, short
-- `Tasks`: less important, possibly quite long (touches every task in a queue)
-- `QueueStats`: important, not critical, often quite long (touches every task in the system)
-
-In order to reduce the length of held locks on sub-critical read-only operations like queue stats and task listings, there are two separate implementation concerns: pagination and stats caching.
-
-Stats caching can be accomplished quite easily for many stats by keeping yet another in-memory structure that contains current statistics, but unfortunately this kind of caching will not help with time-related stats like `Claimed` and `Available`. Those stats must *count all tasks over a certain time threshold*, and the existing implementation does not facilitate that in any way. It uses a _partial ordering_ over time, which is insufficient for this case.
-
-Pagination would _also_ require more than a partial ordering of tasks per queue, since without a proper ordering, there is no way to resume after locks have been released. Note that pagination can also help with naive implementations of queue stats: stats can be collected in short bursts over a queue rather than over a single full run with a long lock held. This reduces stats accuracy, but stats and task listings are only eventually consistent anyway.
+## Note on Strict Ordering vs. Partial Ordering
 
 Note that, with a true strict ordering of tasks by time, we can also improve claim notifications. The current system only notifies would-be claimants when a task is *inserted*, not when a task *becomes available due to the passage of time*. Having a strict ordering on time would allow for efficient discovery of the proper "now location" in a list of tasks for a queue, and that could be updated on a relatively short interval, like every second, without significant risk to underlying processes or significant CPU burden. With such a marker, time-based statistics become a simple calculation involving marker location and queue length. Also, as the marker moves forward past tasks, those tasks are now available and can be notified on immediately.
 

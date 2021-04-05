@@ -10,50 +10,7 @@ A few things that need to be revisited:
 - Queue information is required everywhere because of RBAC, so it will become a first-class member of all structures and constructors.
 - The names of some convenience methods, such as `AsChange` are awkward and may change.
 
-We begin by addressing Go's module versioning and how that will be handled, then get into the various backward-incompatible changes that we would like to introduce.
-
-## Go Modules
-
-In Go modules, major versions are quite special, and necessitate and import path change. It is pretty disruptive, and more importantly, _confusing_ to have many major versions of a project, so it is always a goal to keep backward compatibility alive wherever possible.
-
-As EntroQ reaches sufficient maturity to start making compatibility guarantees, it is important to have a strategy for repository organization and package names that will be user-friendly. A couple of antipatterns have emerged in recent years (as of early 2021) that we would like to avoid. We'll start with those, and then, if possible, propose an organization that makes sense and is maintainable.
-
-### Module Antipatterns
-
-Suppose we have a package named `github.com/foo/bar`, and it has been humming along at v0 for a while. It is ready to graduate to v1, and the author of the repository needs to make a package name change. A common antipattern is the "version suffix". Consider these two imports:
-
-```
-import "github.com/foo/bar"
-```
-
-This is how v0 would have been imported, and it is straightforward and obvious. With a v1 version suffix, however, it now looks like this:
-
-```
-import "github.com/foo/bar/v1"
-```
-
-This is bad, because it implies that everything under the `v1` directory has `package bar` in its heading. That's confusing to users and requires gymnastics to be done with `go build` to get it to stop honoring the "package name matches directory name" convention that is ubiquitous across Go packages.
-
-If the package is named `v1` instead, then the import becomes this:
-
-```go
-import bar "github.com//foo/bar/v1"
-```
-
-Users must rename the package, losing access to a standard import convenience, where the last element of the package name is the name of that package in code, as well.
-
-To avoid this, we would greatly prefer to *repeat* part of the path name, thus:
-
-```go
-import "github.com/foo/bar/v1/bar"
-```
-
-There is some stuttering here, but developers are already trained to see the last component of the import path first because of this strong built-in convention.
-
-**TODO:**
-- What are the consequences on pkg.go.dev?
-- How does git tagging interplay with these major versions? (tagged at v1.1.0, but using the non-versioned import path...?)
-- Does all of this begin at version 2, really? Can we just not worry about it for now?
+Note that, because these changes will go from v0 to v1, there is no need, indeed it would be needlessly cumbersome, to change the Go import path. Such a change is only necessary [as of version 2](https://blog.golang.org/v2-go-modules). We are permitted to break compabitility in v0 projects, then must retain compatibility in v1 and beyond. From v2 and onward, the import path is required to change, but we are likely very far from that point. The EntroQ system API and design has worked very well for its intended use case, needing only very slight awkward changes to expand greatly into new functionality, so this is a place for the project to make a few small course corrections, not major advancements.
 
 ## UUID
 

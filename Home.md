@@ -1,9 +1,12 @@
+EntroQ V1 proposals:
+
+- [[V1 Proposal]]
+
 EntroQ design proposals:
 
-
-- [[Faster Memory Backend Proposal]]
 - [[Claim Pattern Proposal]]
-- [[WAL Proposal]]
+- [[Faster Memory Backend Proposal]] (implemented)
+- [[WAL Proposal]] (implemented)
 - [[RBAC Proposal]] (implemented)
 - [[Worker Retries Proposal]] (implemented)
 - [[Namespaces Proposal]] (convenience functions implemented)

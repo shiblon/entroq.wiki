@@ -60,5 +60,24 @@ Queue information should always have been part of the ID structure, but there ha
 
 Convenience methods such as `AsDeletion` and `AsChange` are very useful and are the standard way of interacting with tasks when making modifications to them. However, the `AsChange` name in particular is quite awkward. Consider the following ways of specifying a task change:
 
+Basic, top-level:
 ```go
+_, _, err := eq.Modify(ctx, Changing(task, QueueTo("foo")))
 ```
+
+Convenience:
+```go
+_, _, err := eq.Modify(ctx, task.AsChange(QueueTo("foo")))
+```
+
+It's a small thing, but the first one reads better: "modify, changing task queue to foo" reads better than "modify task as change queue to foo".
+
+The proposal here is to use `Changing` instead of `AsChange`, which results in the following:
+
+```go
+_, _, err := eq.Modify(ctx, task.Changing(QueueTo("foo")))
+```
+
+This now reads better: "modify task, changing queue to foo".
+
+The impact of this is much more user-visible and will impact existing code, precisely because this is the normal way of interacting with a modification of a task. It may be determined that this is too big a change for too little value, however.

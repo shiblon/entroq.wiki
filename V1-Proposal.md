@@ -81,3 +81,11 @@ _, _, err := eq.Modify(ctx, task.Changing(QueueTo("foo")))
 This now reads better: "modify task, changing queue to foo".
 
 The impact of this is much more user-visible and will impact existing code, precisely because this is the normal way of interacting with a modification of a task. It may be determined that this is too big a change for too little value, however.
+
+For `AsDeletion`, there just doesn't seem to be a nice way to write that. Perhaps something like `DeletingIt` would be a good name:
+
+```go
+_, _, err := eq.Modify(ctx, task.DeletingIt())
+```
+
+It just feels awkward to me, though, which is one of the reasons that this part of the proposal might never attain escape velocity. There's no obvious way to make it "right" across the board.

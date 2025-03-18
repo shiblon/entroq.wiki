@@ -18,7 +18,7 @@ For example, asynchronous task management can be good for chunky tasks, bad for 
 
 Let’s ground this discussion in familiar terms, starting with basic synchronous communication. A good example of this is Internet websites, which are largely synchronous by design: your browser makes a request and waits for a response before processing it into the page that you eventually see. If you have ever gone to a website and complained that it took too long to load, you are experiencing wait time: a request might have gone out, but the response hasn’t yet come back.
 
-[[images/Asynchronous+Blog+Figure+1.png|width=50%]]
+[[images/Asynchronous+Blog+Figure+1.png|width=500px]]
 
 Most microservice architectures actually use the same underlying protocol to communicate (HTTP), so this process plays out exactly the same way in synchronous communication between microservices: Service A asks something, Service B responds, and Service A has to wait for that response. The principle is this:
 

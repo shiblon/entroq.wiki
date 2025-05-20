@@ -126,7 +126,7 @@ But what happens if there are other instances of this same microservice, and the
 
 In order to handle that particular thorny issue, the request database entry would need more information in its status. It needs to know who is working on it (a unique claimant ID, for example), how long it has left before it can be picked up by someone else, and what its current version is, so that two warring workers don’t both try to delete it at the same time.
 
-That’s a lot for *every single microservice in your system to be tracking! Furthermore, it looks a lot like—in order to really handle atomic changes to a response and a request—we will likely want everyone to *use the same database*! The amount of work, of course, isn’t the real issue. The real issue is the *subtlety* of that work: every microservice has to carefully and universally implement a subtle data dance to ensure fault tolerance.
+That’s a lot for *every single microservice in your system* to be tracking! Furthermore, it looks a lot like—in order to really handle atomic changes to a response and a request—we will likely want everyone to *use the same database*! The amount of work, of course, isn’t the real issue. The real issue is the *subtlety* of that work: every microservice has to carefully and universally implement a subtle data dance to ensure fault tolerance.
 
 This brings us to the real way to handle these situations: outsource fault tolerance and make it part of the *system itself* instead of a piece of all of the microservices within it.
 

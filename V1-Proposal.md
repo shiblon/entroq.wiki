@@ -1,5 +1,7 @@
 # V1 Proposal
 
+**Note:** _all changes are made as of commit 02c149c9a9e5a22b6735f2f0a6609e5a76b6ee56. The change to make queue a first-class citizen was deemed unnecessary, what's there works fine and is convenient enough. The rest are done! They target version 0.10 for now, and V1 when things have settled for that._
+
 EntroQ has been at v0 for a long time, now, and has been incorporated into several production environments, notably for DARPA programs such as MediFor, D3M, and LogX. As it has aged, it has become evident that some of the original choices are not as relevant or sensible as they once were, and version 1 will give us a chance to simultaneously break source-level backward compatibility while guaranteeing future backward compatibility within the minor updates that will happen for version 1.
 
 Note that even though source-level compatibility is expected to change, *API-level* compatibility (e.g., gRPC) is *not* expected to break.

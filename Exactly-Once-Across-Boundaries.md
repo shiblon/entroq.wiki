@@ -121,6 +121,32 @@ The usual alternative is write-to-temp then **atomic rename**, but atomic rename
 is not reliable on many network filesystems or across volumes — so unique name
 plus sentinel is the more portable pattern, and worth reaching for by default.
 
+## Where to run push and pull (`eqlink`)
+
+Run the connector as a **sidecar to whatever scales** — never as a central
+service. The rule mirrors how EntroQ already scales: workers come and go, the
+EntroQ they claim from does not.
+
+- A **centralized** instance — a coordination hub, a shared stateless backend —
+  is **passive**. It holds queues and serves claims and inserts; it runs no
+  connectors. It's the fixed point everything else links to.
+- The units that **come and go** — leaf instances, per-tenant instances, edge
+  nodes that scale up and down — **own their connector**. Each runs its own
+  `eqlink push` (to send work up to the hub) or `eqlink pull` (to draw work down
+  from it), co-located with it like a sidecar.
+
+The mental model: treat a whole EntroQ instance as a thing that can scale **like
+a worker**. When it does, its `push`/`pull` rides with it. This is what keeps
+"just spin one up" working at larger scales — a new leaf arrives already carrying
+its connector and links itself to the passive hub, with no central
+reconfiguration and no central process to scale; retire the leaf and its
+connector goes with it.
+
+The one part you *may* centralize is the tombstone reaper. Because the tombstone
+is destination-side, many leaves running `push` would each reap on the shared
+hub; a single passive reaper next to the hub is a fine alternative — precisely
+because reaping is the shared, non-scaling part.
+
 ## In short
 
 The `Modify` is the commit. Make the external write retry-safe — *collide* on a

@@ -12,7 +12,7 @@ pipelines.
 - [[Python Workers]] — write async workers using the Python client.
 - [[TypeScript Workers]] — write async workers using the TypeScript/JavaScript client.
 - [[Recipes]] — trampoline, fan-out, fan-in, and microservice mesh patterns.
-- [[Exactly Once with Tombstones]] — the dedup-tombstone recipe for exactly-once effects across crashes.
+- [[Exactly Once Across Boundaries]] — exactly-once when a commit spans another EntroQ instance, an external store, or files.
 
 ## EntroQ V1 proposals:
 

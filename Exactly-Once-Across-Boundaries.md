@@ -121,6 +121,29 @@ The usual alternative is write-to-temp then **atomic rename**, but atomic rename
 is not reliable on many network filesystems or across volumes — so unique name
 plus sentinel is the more portable pattern, and worth reaching for by default.
 
+## Request/response
+
+The recipes above move work one way. When you expect a **response**, compose two
+connectors: `push` the request up to the hub, `pull` the response back down. The
+leaf owns both halves, and the reply travels the same exactly-once path in
+reverse.
+
+The request has to say where to reply, so carry the **reply queue name inside the
+request's value** — an envelope, exactly as `eqlink`'s microservice sidecar does
+with its `response_queue` field (see [[Recipes]]). The hub's inbox is a fan-in of
+every unit's requests, so as it consumes them it **multiplexes** the responses
+back out — reading each request's reply-queue name and writing that response
+there. Each leaf's `pull` drains its own reply queue.
+
+- **Fixed units** can share a stable, well-known reply queue.
+- **Ephemeral units** — leaves that come and go — each need a reply queue
+  **unique to that unit** on the hub, or responses would cross between units. The
+  unit's `--source-name` is a natural basis for that name, and it's the unit's own
+  `pull` that drains it; when the unit retires, its reply queue can be swept.
+
+The envelope carrying the reply address is the only addition — the push and the
+pull are the same recipes, run in both directions.
+
 ## Where to run push and pull (`eqlink`)
 
 Run the connector as a **sidecar to whatever scales** — never as a central

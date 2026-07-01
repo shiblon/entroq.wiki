@@ -206,3 +206,13 @@ the receiver on `svc-b`'s side claims it and forwards upstream. Neither service
 needs queue-aware code. See
 [Asynchronous Thinking for Microservice System Design](Asynchronous-Thinking-for-Microservice-System-Design)
 for a detailed walkthrough.
+
+## Exactly-once with tombstones
+
+When an effect must happen exactly once across crashes and retries — and its
+natural dedup key gets consumed downstream before a retry arrives — insert a
+value-stripped **tombstone** keyed by a deterministic ID in the *same atomic
+`Modify`* as the effect. A retry collides on the tombstone, which aborts the
+whole modification, so the effect is never duplicated. A TTL reaper cleans the
+tombstones up. This is what powers `eqlink pull`. See
+[[Exactly Once with Tombstones]] for the full recipe.

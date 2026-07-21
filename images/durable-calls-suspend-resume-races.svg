@@ -1,0 +1,75 @@
+<svg width="1080" height="760" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 760" role="img" aria-label="Two-lane state flow showing desired caller state, observed receiver state, and safe outcomes for repeated pause and resume requests."><style>text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.label{fill:#172033;font-size:17px;font-weight:720}.small{fill:#647089;font-size:13px}.tiny{fill:#647089;font-size:11px}.caller-text{fill:#4f46e5}.receiver-text{fill:#0f766e}.store-text{fill:#7c3aed}.white{fill:#fff}.strong{font-weight:750}</style>
+          <defs>
+            <marker id="arrow-control-state" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4f46e5" /></marker>
+            <marker id="arrow-receiver-state" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#0f766e" /></marker>
+          </defs>
+
+          <text x="54" y="34" class="small caller-text strong">CALLER CONTROL DOC · DESIRED STATE</text>
+          <rect x="54" y="58" width="276" height="112" rx="20" fill="#eef2ff" stroke="#4f46e5" stroke-width="2" />
+          <text x="192" y="101" text-anchor="middle" class="label caller-text">running</text>
+          <text x="192" y="130" text-anchor="middle" class="small">version changes on transition</text>
+          <text x="192" y="151" text-anchor="middle" class="tiny">duplicate Resume = no rewrite</text>
+
+          <rect x="750" y="58" width="276" height="112" rx="20" fill="#eef2ff" stroke="#4f46e5" stroke-width="2" />
+          <text x="888" y="101" text-anchor="middle" class="label caller-text">suspended</text>
+          <text x="888" y="130" text-anchor="middle" class="small">version changes on transition</text>
+          <text x="888" y="151" text-anchor="middle" class="tiny">duplicate Pause = no rewrite</text>
+
+          <path d="M330 85 H750" fill="none" stroke="#4f46e5" stroke-width="3" marker-end="url(#arrow-control-state)" />
+          <text x="540" y="73" text-anchor="middle" class="small caller-text strong">Pause sets suspended</text>
+          <path d="M750 145 H330" fill="none" stroke="#4f46e5" stroke-width="3" marker-end="url(#arrow-control-state)" />
+          <text x="540" y="165" text-anchor="middle" class="small caller-text strong">Resume sets running</text>
+          <rect x="453" y="102" width="174" height="36" rx="18" fill="#fff" stroke="#4f46e5" />
+          <text x="540" y="125" text-anchor="middle" class="tiny caller-text strong">SETTERS · TOGGLE FREELY</text>
+
+          <path d="M192 170 V236" fill="none" stroke="#cdd5e3" stroke-width="2" stroke-dasharray="6 6" />
+          <path d="M888 170 V236" fill="none" stroke="#cdd5e3" stroke-width="2" stroke-dasharray="6 6" />
+          <text x="54" y="222" class="small receiver-text strong">RECEIVER STATUS DOC · OBSERVED STATE</text>
+
+          <rect x="54" y="246" width="276" height="124" rx="20" fill="#ecfdf5" stroke="#0f766e" stroke-width="2" />
+          <text x="192" y="286" text-anchor="middle" class="label receiver-text">running</text>
+          <text x="192" y="315" text-anchor="middle" class="small">one runnable task exists</text>
+          <text x="192" y="340" text-anchor="middle" class="tiny">worker checks desired state before work</text>
+
+          <rect x="750" y="246" width="276" height="124" rx="20" fill="#ecfdf5" stroke="#0f766e" stroke-width="2" />
+          <text x="888" y="286" text-anchor="middle" class="label receiver-text">suspended</text>
+          <text x="888" y="315" text-anchor="middle" class="small">status holds continuation</text>
+          <text x="888" y="340" text-anchor="middle" class="tiny">no runnable task · no worker lease</text>
+
+          <path d="M330 275 H750" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow-receiver-state)" />
+          <text x="540" y="260" text-anchor="middle" class="small receiver-text strong">delete task + store continuation</text>
+          <text x="540" y="286" text-anchor="middle" class="tiny">fence on exact suspended control version</text>
+          <path d="M750 345 H330" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow-receiver-state)" />
+          <text x="540" y="365" text-anchor="middle" class="small receiver-text strong">insert same task ID · skip collision</text>
+
+          <rect x="54" y="416" width="972" height="58" rx="16" fill="#f5f3ff" stroke="#7c3aed" />
+          <text x="540" y="441" text-anchor="middle" class="small store-text strong">EVERY COMMITTED TOGGLE LEAVES A VALID STATE</text>
+          <text x="540" y="461" text-anchor="middle" class="tiny">commit order selects desired state; status may lag while atomic transitions preserve the continuation</text>
+
+          <rect x="54" y="512" width="300" height="178" rx="18" fill="#f5f7fb" stroke="#cdd5e3" />
+          <text x="78" y="546" class="small caller-text strong">SAME BUTTON × N</text>
+          <text x="78" y="578" class="small">The first request changes desired state.</text>
+          <text x="78" y="603" class="small">Repeated Pause or Resume is a no-op:</text>
+          <text x="78" y="628" class="small strong">no control-version churn.</text>
+          <rect x="78" y="648" width="168" height="24" rx="12" fill="#f0fdf4" />
+          <text x="162" y="665" text-anchor="middle" class="tiny" fill="#15803d">one suspension fence</text>
+
+          <rect x="390" y="512" width="300" height="178" rx="18" fill="#fffbeb" stroke="#fde68a" />
+          <text x="414" y="546" class="small strong" fill="#b45309">PAUSE → RESUME</text>
+          <text x="414" y="578" class="small">If the task still exists, resume’s</text>
+          <text x="414" y="603" class="small">insertion collides and is skipped.</text>
+          <text x="414" y="628" class="small strong">The stale pause fence fails.</text>
+          <rect x="414" y="648" width="168" height="24" rx="12" fill="#fff" />
+          <text x="498" y="665" text-anchor="middle" class="tiny" fill="#b45309">RetryError · keep running</text>
+
+          <rect x="726" y="512" width="300" height="178" rx="18" fill="#ecfdf5" stroke="#0f766e" />
+          <text x="750" y="546" class="small receiver-text strong">RESUME → PAUSE</text>
+          <text x="750" y="578" class="small">Resume restores or finds one task.</text>
+          <text x="750" y="603" class="small">The later Pause becomes desired.</text>
+          <text x="750" y="628" class="small strong">The next safe check parks it.</text>
+          <rect x="750" y="648" width="168" height="24" rx="12" fill="#fff" />
+          <text x="834" y="665" text-anchor="middle" class="tiny receiver-text">one task · last state wins</text>
+
+          <text x="540" y="721" text-anchor="middle" class="small strong">Stable task ID prevents duplicates · exact-version fence rejects stale Pause · idempotent setters absorb repeats</text>
+          <text x="540" y="744" text-anchor="middle" class="tiny">For literal last-click-wins across concurrent requests, serialize commands or carry a client sequence number.</text>
+        </svg>

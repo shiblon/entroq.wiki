@@ -233,6 +233,20 @@ resume requested but not yet observed.
 The governing rule is: **progress is optimistic; obedience to a reversible
 instruction is fenced; irreversible terminal transitions are not.**
 
+Pause and Resume handlers are idempotent setters, not literal invert
+operations. Repeating the same desired state does not rewrite the control doc or
+churn its version; Resume may still retry the skippable task insertion. Users
+may alternate Pause and Resume freely: every committed request leaves a valid
+state, commit order selects the resulting desired state, stale suspension loses
+its exact-version fence, and duplicate resume insertion collapses on the stable
+task ID. If the UI must preserve literal last-click order across overlapping
+requests, it serializes commands or includes a monotonic client sequence.
+
+![Suspend and resume state convergence under repeated requests](images/durable-calls-suspend-resume-races.svg)
+
+*Desired and observed state converge safely. Idempotent setters absorb repeats;
+exact-version fencing and stable task identity make alternating requests safe.*
+
 ## Retention and garbage collection
 
 Permanent caller abandonment must have a finite cost. Apply EntroQ's `gc=` path

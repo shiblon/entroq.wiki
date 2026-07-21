@@ -32,6 +32,11 @@ worker claims its task and control doc together; the receiver worker claims its
 current task and status doc together. This avoids two stale workers writing the
 same channel after a lease handoff.
 
+![Caller and receiver communication through control and status docs](images/durable-calls-two-document-channel.svg)
+
+*Each side owns one durable document and observes the other. Document
+disappearance is the terminal signal.*
+
 Every task payload carries the call ID, both doc references, and the response
 queue. It also carries deadlines, retention policy, result disposition, and any
 authorization provenance the worker needs. Do not use the current receiver task
@@ -84,17 +89,25 @@ Final success is likewise one operation:
 Modify(
     finalPhase.Delete(),
     status.Delete(),
-    control.Depend(),
     InsertingInto(responseQueue, WithValue(result)),
 )
 ```
 
 The result and status deletion therefore become visible together. Status-doc
 disappearance is the receiver's terminal signal; the response queue says
-whether success won.
+whether success committed. The final operation deliberately does not depend on
+the control doc: control fences continued work, not terminalization. If
+cancellation races with final success, the caller has already abandoned the
+outcome and the late result expires with the response queue.
 
 Long phases may poll the control doc so they stop promptly. Polling controls
-latency, but the `Depend` at commit is what makes cancellation correct.
+latency, while `Depend` on every nonterminal commit prevents new work from
+advancing after cancellation.
+
+![Receiver work advancing through bounded phases](images/durable-calls-receiver-loop.svg)
+
+*Each phase is bounded by a claimed task and the stable status doc. Nonterminal
+handoffs depend on control; terminal cleanup deliberately does not.*
 
 ## Wait and recover on the caller side
 
@@ -119,6 +132,16 @@ If a caller process crashes, its leases expire. Another caller worker claims the
 same frame and resumes the wait on the same response queue. A synchronous HTTP
 request may wait for convenience, but its connection is never the durable state.
 
+![The caller's durable observation loop](images/durable-calls-caller-loop.svg)
+
+*The caller reconstructs its wait from durable references. Timeouts are benign;
+cancellation is an explicit mutation.*
+
+![Fungible caller and receiver workers coordinated through EntroQ](images/durable-calls-worker-hub.svg)
+
+*Caller and receiver workers are fungible. They coordinate through EntroQ
+rather than direct process-to-process connections.*
+
 ## Cancel by changing durable state
 
 Cancellation targets the control channel, not a receiver process. The caller
@@ -127,11 +150,18 @@ transition. A cancellation endpoint should route a request to the caller-side
 owner (directly while it is local, or through durable work); it should not
 force-edit a doc held by another worker.
 
-The receiver notices the missing control doc while polling, or its next fenced
-commit fails because `control.Depend()` no longer holds. It then cooperatively
-stops and atomically deletes its current task and status doc. An acknowledgement
-may be placed on the response queue, but correctness does not require one: an
-abandoned acknowledgement is harmless and expires with the queue.
+The receiver notices the missing control doc while polling, or its next
+nonterminal commit fails because `control.Depend()` no longer holds. It then
+cooperatively stops and atomically deletes its current task and status doc. An
+acknowledgement may be placed on the response queue, but correctness does not
+require one: an abandoned acknowledgement is harmless and expires with the
+queue.
+
+For the caller and its UI, successful deletion of the control doc is immediate
+logical cancellation: stop waiting and report the call as canceled. Receiver
+quiescence and durable cleanup are eventually consistent, ordinarily converging
+between roughly half a lease and one lease later. After logical cancellation,
+any racing task, status doc, or result is garbage awaiting bounded collection.
 
 This is intentionally cooperative cancellation. An external effect already in
 progress cannot be rolled back by a queue; it must be idempotent, interruptible,
@@ -164,8 +194,9 @@ Retention ordering is part of the protocol:
   receiver repeats the phase and only a version-valid commit advances it.
 - **Caller crash:** another caller worker reclaims the caller task and control
   doc and reconstructs the wait from their payloads.
-- **Cancellation races with success:** the control-doc dependency and atomic
-  final commit choose one authoritative outcome.
+- **Cancellation races with success:** both terminal transitions may commit.
+  The caller has abandoned the outcome, any late result is unobserved, and GC
+  removes it.
 - **Caller never returns:** receiver work may finish, while GC eventually removes
   the unconsumed result and remaining caller-side state.
 - **Multi-stage work:** each phase deletes its task and inserts the next one;
@@ -180,7 +211,7 @@ transport. Reusable pieces include:
 - typed task/doc reference envelopes,
 - receiver phase and final-commit builders,
 - the caller's response-versus-status wait loop,
-- cancellation fencing and retention validation, and
+- nonterminal cancellation fencing and retention validation, and
 - OpenTelemetry for caller-pool saturation and phase duration.
 
 The library cannot decide how to split application work into replay-safe phases,

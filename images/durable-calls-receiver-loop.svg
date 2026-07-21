@@ -1,0 +1,32 @@
+<svg width="1080" height="640" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 640" role="img" aria-label="Receiver phases from initial claim through final completion."><style>text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.label{fill:#172033;font-size:17px;font-weight:720}.small{fill:#647089;font-size:13px}.tiny{fill:#647089;font-size:11px}.caller-text{fill:#4f46e5}.receiver-text{fill:#0f766e}.store-text{fill:#7c3aed}.white{fill:#fff}.strong{font-weight:750}</style>
+          <defs>
+            <marker id="arrow-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#0f766e" /></marker>
+          </defs>
+
+          <line x1="92" y1="72" x2="92" y2="576" stroke="#0f766e" stroke-width="4" stroke-linecap="round" />
+          <circle cx="92" cy="92" r="14" fill="#0f766e" />
+          <circle cx="92" cy="257" r="14" fill="#0f766e" />
+          <circle cx="92" cy="422" r="14" fill="#0f766e" />
+          <circle cx="92" cy="566" r="14" fill="#15803d" />
+
+          <rect x="132" y="42" width="872" height="106" rx="18" fill="#ecfdf5" stroke="#0f766e" />
+          <text x="164" y="76" class="label receiver-text">Phase 0 · establish “in progress”</text>
+          <text x="164" y="103" class="small">Claim initial task + status doc · check that control doc exists</text>
+          <text x="164" y="128" class="small strong">Atomic: delete phase 0 · insert phase 1 · update status · depend on control</text>
+
+          <rect x="132" y="181" width="872" height="150" rx="18" fill="#fff" stroke="#cdd5e3" />
+          <text x="164" y="218" class="label receiver-text">Phase 1 · do bounded work</text>
+          <text x="164" y="246" class="small">Claim phase 1 task + status doc · check that control doc exists</text>
+          <rect x="164" y="266" width="806" height="42" rx="10" fill="#ecfdf5" />
+          <text x="184" y="292" class="small strong">Atomic: delete phase 1 · insert phase 2 · update status · depend on control</text>
+
+          <rect x="132" y="356" width="872" height="126" rx="18" fill="#fff" stroke="#cdd5e3" stroke-dasharray="7 7" />
+          <text x="164" y="394" class="label receiver-text">Phases 2 … W−1 · repeat</text>
+          <text x="164" y="422" class="small">Each claim may land on a different process, pod, or specialized worker queue.</text>
+          <text x="164" y="450" class="small strong">Every handoff is delete current + insert next + update the same status doc.</text>
+
+          <rect x="132" y="508" width="872" height="112" rx="18" fill="#f0fdf4" stroke="#15803d" stroke-width="2" />
+          <text x="164" y="544" class="label" fill="#15803d">Phase W · publish terminal outcome</text>
+          <text x="164" y="572" class="small">Claim final task + status doc · check control · do final work</text>
+          <text x="164" y="598" class="small strong">Atomic, no control dependency: delete phase W · delete status · insert completion result</text>
+        </svg>

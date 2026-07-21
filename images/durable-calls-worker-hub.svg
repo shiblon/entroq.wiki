@@ -1,0 +1,52 @@
+<svg width="1080" height="500" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 500" role="img" aria-label="Multiple caller and receiver workers connect to one EntroQ store."><style>text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.label{fill:#172033;font-size:17px;font-weight:720}.small{fill:#647089;font-size:13px}.tiny{fill:#647089;font-size:11px}.caller-text{fill:#4f46e5}.receiver-text{fill:#0f766e}.store-text{fill:#7c3aed}.white{fill:#fff}.strong{font-weight:750}</style>
+          <defs>
+            <marker id="arrow-store" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#cdd5e3" /></marker>
+          </defs>
+
+          <rect x="375" y="54" width="330" height="392" rx="42" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.5" />
+          <text x="540" y="103" text-anchor="middle" class="label store-text">EntroQ</text>
+          <text x="540" y="128" text-anchor="middle" class="small">atomic-guarantee data store</text>
+
+          <rect x="423" y="160" width="234" height="58" rx="12" fill="#fff" stroke="#cdd5e3" />
+          <text x="540" y="195" text-anchor="middle" class="small strong">caller task queue</text>
+          <rect x="423" y="232" width="234" height="58" rx="12" fill="#fff" stroke="#cdd5e3" />
+          <text x="540" y="267" text-anchor="middle" class="small strong">phase task queues</text>
+          <rect x="423" y="304" width="112" height="82" rx="12" fill="#eef2ff" stroke="#4f46e5" />
+          <text x="479" y="340" text-anchor="middle" class="small caller-text strong">control</text>
+          <text x="479" y="360" text-anchor="middle" class="tiny">docs</text>
+          <rect x="545" y="304" width="112" height="82" rx="12" fill="#ecfdf5" stroke="#0f766e" />
+          <text x="601" y="340" text-anchor="middle" class="small receiver-text strong">status</text>
+          <text x="601" y="360" text-anchor="middle" class="tiny">docs</text>
+          <text x="540" y="416" text-anchor="middle" class="tiny">ephemeral response queues</text>
+
+          <g>
+            <rect x="30" y="72" width="210" height="82" rx="18" fill="#eef2ff" stroke="#4f46e5" />
+            <text x="135" y="108" text-anchor="middle" class="label caller-text">Caller worker 1</text>
+            <text x="135" y="132" text-anchor="middle" class="tiny">claim · observe · notify</text>
+            <rect x="30" y="208" width="210" height="82" rx="18" fill="#eef2ff" stroke="#4f46e5" />
+            <text x="135" y="244" text-anchor="middle" class="label caller-text">Caller worker 2</text>
+            <text x="135" y="268" text-anchor="middle" class="tiny">claim · observe · notify</text>
+            <rect x="30" y="344" width="210" height="82" rx="18" fill="#eef2ff" stroke="#4f46e5" />
+            <text x="135" y="380" text-anchor="middle" class="label caller-text">Caller worker N</text>
+            <text x="135" y="404" text-anchor="middle" class="tiny">claim · observe · notify</text>
+          </g>
+
+          <g>
+            <rect x="840" y="72" width="210" height="82" rx="18" fill="#ecfdf5" stroke="#0f766e" />
+            <text x="945" y="108" text-anchor="middle" class="label receiver-text">Receiver worker 1</text>
+            <text x="945" y="132" text-anchor="middle" class="tiny">claim · work · advance</text>
+            <rect x="840" y="208" width="210" height="82" rx="18" fill="#ecfdf5" stroke="#0f766e" />
+            <text x="945" y="244" text-anchor="middle" class="label receiver-text">Receiver worker 2</text>
+            <text x="945" y="268" text-anchor="middle" class="tiny">claim · work · advance</text>
+            <rect x="840" y="344" width="210" height="82" rx="18" fill="#ecfdf5" stroke="#0f766e" />
+            <text x="945" y="380" text-anchor="middle" class="label receiver-text">Receiver worker M</text>
+            <text x="945" y="404" text-anchor="middle" class="tiny">claim · work · advance</text>
+          </g>
+
+          <path d="M240 113 L375 180" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+          <path d="M240 249 H375" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+          <path d="M240 385 L375 320" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+          <path d="M840 113 L705 180" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+          <path d="M840 249 H705" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+          <path d="M840 385 L705 320" fill="none" stroke="#cdd5e3" stroke-width="2.5" marker-end="url(#arrow-store)" />
+        </svg>

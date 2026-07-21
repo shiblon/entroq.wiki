@@ -214,3 +214,15 @@ Within one EntroQ a single atomic `Modify` gives exactly-once for free (see
 When a commit must span a boundary the `Modify` can't — another EntroQ instance,
 an external store, or a filesystem — see [[Exactly Once Across Boundaries]] for
 the recipes: dedup tombstones, two-phase rows, and unique-name file sentinels.
+
+## Durable cancellable calls
+
+When request/response work must survive caller and receiver restarts, use a
+durable call frame: a caller task and control doc, a receiver phase task and
+status doc, plus an ephemeral response queue. Each side claims and writes its
+own pair, observes the other side's doc, and advances only through atomic,
+version-fenced `Modify` operations.
+
+This supports retry recovery, cooperative cancellation, multi-phase work across
+worker classes, and bounded cleanup after permanent caller abandonment. See
+[[Durable Calls]] for the complete protocol and its retention rules.

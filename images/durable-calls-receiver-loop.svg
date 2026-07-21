@@ -12,13 +12,13 @@
           <rect x="132" y="42" width="872" height="106" rx="18" fill="#ecfdf5" stroke="#0f766e" />
           <text x="164" y="76" class="label receiver-text">Phase 0 · establish “in progress”</text>
           <text x="164" y="103" class="small">Claim initial task + status doc · check that control doc exists</text>
-          <text x="164" y="128" class="small strong">Atomic: delete phase 0 · insert phase 1 · update status · depend on control</text>
+          <text x="164" y="128" class="small strong">Atomic: delete phase 0 · insert phase 1 · update status</text>
 
           <rect x="132" y="181" width="872" height="150" rx="18" fill="#fff" stroke="#cdd5e3" />
           <text x="164" y="218" class="label receiver-text">Phase 1 · do bounded work</text>
           <text x="164" y="246" class="small">Claim phase 1 task + status doc · check that control doc exists</text>
           <rect x="164" y="266" width="806" height="42" rx="10" fill="#ecfdf5" />
-          <text x="184" y="292" class="small strong">Atomic: delete phase 1 · insert phase 2 · update status · depend on control</text>
+          <text x="184" y="292" class="small strong">Atomic: delete phase 1 · insert phase 2 · update status</text>
 
           <rect x="132" y="356" width="872" height="126" rx="18" fill="#fff" stroke="#cdd5e3" stroke-dasharray="7 7" />
           <text x="164" y="394" class="label receiver-text">Phases 2 … W−1 · repeat</text>

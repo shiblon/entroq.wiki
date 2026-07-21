@@ -20,7 +20,7 @@
 
           <rect x="425" y="62" width="230" height="94" rx="16" fill="#eef2ff" stroke="#4f46e5" stroke-width="2" />
           <text x="540" y="101" text-anchor="middle" class="label caller-text">Control doc</text>
-          <text x="540" y="127" text-anchor="middle" class="small">continue / cancel</text>
+          <text x="540" y="127" text-anchor="middle" class="small">run / suspend / cancel</text>
 
           <rect x="425" y="232" width="230" height="94" rx="16" fill="#ecfdf5" stroke="#0f766e" stroke-width="2" />
           <text x="540" y="271" text-anchor="middle" class="label receiver-text">Status doc</text>
